@@ -272,6 +272,98 @@ function renderSources(bubble, sources, showRagSources) {
   bubble.appendChild(tools);
 }
 
+function sourceUrl(route, filename) {
+  const encoded = String(filename).split("/").map(encodeURIComponent).join("/");
+  return `/${route}/${encoded}`;
+}
+
+function openPreviewLightbox(image, label) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "preview-lightbox";
+  dialog.setAttribute("aria-label", label);
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "preview-lightbox-close";
+  close.textContent = "Close";
+  close.addEventListener("click", () => dialog.close());
+  const enlarged = document.createElement("img");
+  enlarged.src = image.src;
+  enlarged.alt = label;
+  dialog.append(close, enlarged);
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+function renderPreviews(bubble, files) {
+  if (!Array.isArray(files) || !files.length) return;
+  const previews = document.createElement("section");
+  previews.className = "official-preview";
+  const heading = document.createElement("h3");
+  heading.className = "official-preview-title";
+  heading.textContent = "Official Document Preview";
+  previews.appendChild(heading);
+
+  files.forEach(async (filename) => {
+    const card = document.createElement("article");
+    card.className = "preview-document";
+    const header = document.createElement("div");
+    header.className = "preview-document-header";
+    const name = document.createElement("strong");
+    name.className = "preview-document-name";
+    name.textContent = filename;
+    header.appendChild(name);
+    const original = document.createElement("a");
+    original.className = "preview-original";
+    original.href = sourceUrl("source-file", filename);
+    original.target = "_blank";
+    original.rel = "noopener noreferrer";
+    original.textContent = /\.(?:jpe?g|png)$/i.test(filename)
+      ? "Open Original Image"
+      : "Open Original PDF";
+    header.appendChild(original);
+    const pages = document.createElement("div");
+    pages.className = "preview-pages";
+    card.append(header, pages);
+    previews.appendChild(card);
+
+    try {
+      const response = await fetch(sourceUrl("source-preview", filename));
+      if (!response.ok) throw new Error(`Server returned ${response.status}`);
+      const data = await response.json();
+      name.textContent = data.filename || filename;
+      (data.pages || []).forEach((pageUrl, index) => {
+        const page = document.createElement("button");
+        page.type = "button";
+        page.className = "preview-page-button";
+        page.setAttribute("aria-label", `Zoom page ${index + 1} of ${name.textContent}`);
+        const image = document.createElement("img");
+        image.className = "preview-page";
+        image.src = pageUrl;
+        image.alt = `${name.textContent} — Page ${index + 1}`;
+        image.loading = "lazy";
+        image.addEventListener("click", () => {
+          openPreviewLightbox(image, `${name.textContent} — Page ${index + 1}`);
+        });
+        const caption = document.createElement("span");
+        caption.className = "preview-page-caption";
+        caption.textContent = `Page ${index + 1} · Click to zoom`;
+        page.append(image, caption);
+        pages.appendChild(page);
+      });
+    } catch (error) {
+      const status = document.createElement("p");
+      status.className = "preview-error";
+      status.textContent = `Preview unavailable: ${error.message || error}`;
+      pages.appendChild(status);
+    }
+  });
+  bubble.appendChild(previews);
+}
+
 async function copyText(button, text) {
   try {
     await navigator.clipboard.writeText(text);
@@ -334,6 +426,7 @@ function autoGrow() {
 function appendStreamEvent(event, state, bubble) {
   if (event.type === "sources") {
     state.sources = event.sources || [];
+    state.previewFiles = event.preview_files || [];
     if (typeof event.use_rag === "boolean") state.showRagSources = event.use_rag;
     if (event.provider) updateProvider(event.provider);
   } else if (event.type === "token") {
@@ -357,7 +450,7 @@ async function ask(question) {
   autoGrow();
   addMessage("user", `<p>${escapeHtml(question)}</p>`);
   const botBubble = addMessage("bot", typingHtml());
-  const state = { answer: "", sources: [], showRagSources: requestedRagMode };
+  const state = { answer: "", sources: [], previewFiles: [], showRagSources: requestedRagMode };
 
   try {
     const response = await fetch("/api/chat/stream", {
@@ -382,10 +475,12 @@ async function ask(question) {
       const result = await response.json();
       state.answer = result.answer || "";
       state.sources = result.sources || [];
+      state.previewFiles = result.preview_files || [];
       state.showRagSources = typeof result.use_rag === "boolean" ? result.use_rag : requestedRagMode;
       if (result.provider) updateProvider(result.provider);
       botBubble.dataset.plain = state.answer;
       botBubble.innerHTML = formatAnswer(state.answer || "(No answer was generated.)");
+      renderPreviews(botBubble, state.previewFiles);
       renderSources(botBubble, state.sources, state.showRagSources);
       return;
     }
@@ -423,6 +518,7 @@ async function ask(question) {
 
     botBubble.dataset.plain = state.answer;
     botBubble.innerHTML = formatAnswer(state.answer || "(No answer was generated.)");
+    renderPreviews(botBubble, state.previewFiles);
     renderSources(botBubble, state.sources, state.showRagSources);
   } catch (error) {
     const message = `Sorry, something went wrong: ${error.message || error}.`;

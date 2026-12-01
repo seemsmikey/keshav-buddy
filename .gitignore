@@ -5,6 +5,7 @@ __pycache__/
 .ruff_cache/
 data/index_ollama.npz
 data/vector_index.npz
+data/preview_cache/
 uv.lock
 *.tmp
 *.temp

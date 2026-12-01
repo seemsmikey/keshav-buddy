@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pymupdf
+import pdfplumber
 from docx import Document
 
 import config
@@ -16,10 +17,25 @@ SUPPORTED_SUFFIXES = {".md", ".markdown", ".txt", ".pdf", ".docx"}
 
 def _read_pdf(path: Path) -> list[dict]:
     pages = []
-    with pymupdf.open(path) as pdf:
-        for page_number, page in enumerate(pdf, start=1):
-            tables = page.find_tables()
-            table_rects = [table.bbox for table in tables.tables]
+    with pdfplumber.open(path) as plumber_pdf, pymupdf.open(path) as pdf:
+        for page_number, (plumber_page, page) in enumerate(
+            zip(plumber_pdf.pages, pdf), start=1
+        ):
+            tables = []
+            table_rects = []
+            for table in plumber_page.find_tables():
+                rows = table.extract()
+                if rows:
+                    tables.append(rows)
+                    table_rects.append(pymupdf.Rect(*table.bbox))
+
+            if not tables:
+                for table in page.find_tables().tables:
+                    rows = table.extract()
+                    if rows:
+                        tables.append(rows)
+                        table_rects.append(pymupdf.Rect(table.bbox))
+
             blocks = []
             for block in page.get_text("blocks", sort=True):
                 rect = pymupdf.Rect(block[:4])
@@ -29,12 +45,16 @@ def _read_pdf(path: Path) -> list[dict]:
                 if text:
                     blocks.append(text)
 
-            for table in tables.tables:
-                rows = table.extract()
+            for rows in tables:
                 if not rows:
                     continue
                 normalized = [
-                    [str(cell or "").replace("\n", " ").strip() for cell in row]
+                    [
+                        "<br>".join(
+                            part.strip() for part in str(cell or "").splitlines()
+                        ).strip()
+                        for cell in row
+                    ]
                     for row in rows
                 ]
                 width = max((len(row) for row in normalized), default=0)
@@ -100,6 +120,16 @@ def load_documents(
     documents = []
     for path in sorted(paths):
         suffix = path.suffix.lower()
+        source_file = path
+        if suffix in {".md", ".markdown"}:
+            source_file = next(
+                (
+                    sibling
+                    for extension in (".pdf", ".jpeg", ".jpg", ".png")
+                    if (sibling := path.with_suffix(extension)).is_file()
+                ),
+                path,
+            )
         if suffix == ".pdf":
             pages = _read_pdf(path)
         elif suffix == ".docx":
@@ -109,11 +139,17 @@ def load_documents(
             text = path.read_text(encoding="utf-8-sig", errors="replace").strip()
             pages = [{"page": None, "section": "", "text": text}] if text else []
 
+        try:
+            source_name = source_file.relative_to(college_docs_dir).as_posix()
+        except ValueError:
+            source_name = source_file.name
+
         for page in pages:
             if page["text"].strip():
                 documents.append({
                     "source": path.name,
-                    "filename": path.name,
+                    "filename": source_name,
+                    "source_file": source_name,
                     "text": page["text"],
                     "page": page["page"],
                     "section": page["section"],
@@ -162,16 +198,24 @@ def chunk_document(
     return chunks
 
 
+def _filename_tokens(filename: str) -> list[str]:
+    stem = Path(filename).stem
+    spaced = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", stem)
+    return tokenize_text(spaced.replace("_", " ").replace("-", " "))
+
+
 def _make_chunk(document: dict, heading: str, body: str) -> dict:
     text = f"[{heading}]\n{body}".strip() if heading else body.strip()
+    filename = document.get("filename", document["source"])
     return {
         "source": document["source"],
-        "filename": document.get("filename", document["source"]),
+        "filename": filename,
+        "source_file": document.get("source_file", filename),
         "heading": heading,
         "section": heading or document.get("section", ""),
         "page": document.get("page"),
         "text": text,
-        "tokens": tokenize_text(text),
+        "tokens": tokenize_text(text) + _filename_tokens(filename),
     }
 
 
@@ -187,13 +231,25 @@ def build_index() -> VectorStore:
         all_chunks.extend(chunk_document(document))
 
     print(f"Loaded {len(documents)} document sections -> {len(all_chunks)} chunks.")
-    print(f"Embedding with provider '{config.PROVIDER}' and model '{config.EMBED_MODEL}' ...")
+    print(
+        f"Embedding with provider '{config.EMBED_PROVIDER}' "
+        f"and model '{config.EMBED_MODEL}' ..."
+    )
 
     texts = [chunk["text"] for chunk in all_chunks]
-    vectors = embed_texts(texts, model=config.EMBED_MODEL)
+    vectors = embed_texts(
+        texts,
+        model=config.EMBED_MODEL,
+        embed_provider=config.EMBED_PROVIDER,
+    )
 
     store = VectorStore()
-    store.build(all_chunks, vectors, config.EMBED_MODEL)
+    store.build(
+        all_chunks,
+        vectors,
+        config.EMBED_MODEL,
+        embed_provider=config.EMBED_PROVIDER,
+    )
     store.save(config.INDEX_FILE)
 
     print(

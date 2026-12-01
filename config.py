@@ -18,7 +18,13 @@ PROVIDER = os.getenv("PROVIDER", "cloud").strip().lower()
 if PROVIDER not in {"cloud", "ollama"}:
     raise ValueError("PROVIDER must be either 'cloud' or 'ollama'.")
 
-INDEX_FILE = DATA_DIR / f"index_{PROVIDER}.npz"
+_default_embed_provider = "ollama" if PROVIDER == "ollama" else "local"
+EMBED_PROVIDER = os.getenv("EMBED_PROVIDER", _default_embed_provider).strip().lower()
+if EMBED_PROVIDER not in {"local", "gemini", "ollama"}:
+    raise ValueError("EMBED_PROVIDER must be 'local', 'gemini', or 'ollama'.")
+
+_index_tag = "cloud" if EMBED_PROVIDER == "gemini" else EMBED_PROVIDER
+INDEX_FILE = DATA_DIR / f"index_{_index_tag}.npz"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 OLLAMA_HOST = OLLAMA_BASE_URL
 OLLAMA_CHAT_MODEL = "qwen2.5:3b"
@@ -30,9 +36,14 @@ GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_CHAT_MODEL = os.getenv("GEMINI_CHAT_MODEL", "gemini-flash-latest")
 GEMINI_EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")
+LOCAL_EMBED_MODEL = os.getenv("LOCAL_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
 
 CHAT_MODEL = OLLAMA_CHAT_MODEL if PROVIDER == "ollama" else GROQ_PRIMARY_MODEL
-EMBED_MODEL = OLLAMA_EMBED_MODEL if PROVIDER == "ollama" else GEMINI_EMBED_MODEL
+EMBED_MODEL = {
+    "local": LOCAL_EMBED_MODEL,
+    "ollama": OLLAMA_EMBED_MODEL,
+    "gemini": GEMINI_EMBED_MODEL,
+}[EMBED_PROVIDER]
 
 # Web server binding. Override with environment variables if needed.
 HOST = os.getenv("HELPDESK_HOST", "0.0.0.0")
@@ -41,7 +52,8 @@ PORT = int(os.getenv("HELPDESK_PORT", "5000"))
 CHUNK_SIZE = 700
 CHUNK_OVERLAP = 120
 TOP_K = 4
-MIN_SCORE = float(os.getenv("MIN_SCORE", "0.25"))
+_default_min_score = "0.655" if EMBED_PROVIDER == "local" else "0.25"
+MIN_SCORE = float(os.getenv("MIN_SCORE", _default_min_score))
 
 REQUEST_TIMEOUT = 180
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"

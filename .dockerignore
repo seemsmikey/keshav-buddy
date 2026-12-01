@@ -15,5 +15,6 @@ temp/
 Thumbs.db
 data/index_ollama.npz
 data/vector_index.npz
+data/preview_cache/
 tools/cloudflared.exe
 *.log
