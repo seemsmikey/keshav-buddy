@@ -12,13 +12,13 @@
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <div class="app-shell" id="appShell">
+  <div class="app-shell sidebar-collapsed" id="appShell">
     <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
 
     <aside class="sidebar" id="sidebar" aria-label="Navigation and campus status">
       <div class="sidebar-head">
         <div class="brand">
-          <div class="logo" aria-hidden="true">KMV</div>
+          <div class="logo" aria-hidden="true">KB</div>
           <div class="brand-text">
             <strong>Keshav Buddy</strong>
             <span>University of Delhi</span>
@@ -38,63 +38,63 @@
       </div>
 
       <button type="button" class="new-chat-btn" id="newChatBtn">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
           <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
         </svg>
         <span>New Chat</span>
       </button>
 
       <div class="sidebar-scroll">
-        <section class="sidebar-section" aria-label="Quick Campus Prompts">
-          <h2 class="sidebar-heading">Quick Campus Prompts</h2>
+        <section class="sidebar-section" aria-label="Quick Prompts">
+          <h2 class="sidebar-heading">Quick Prompts</h2>
           <div class="sidebar-prompts" id="quickPrompts">
             <button type="button" class="sidebar-prompt" data-prompt="B.Com Hons Sem 1 Section B timetable">
-              B.Com (H) Sem 1 Sec B Timetable
-            </button>
-            <button type="button" class="sidebar-prompt" data-prompt="What are the BMS Semester 3 classes and timings?">
-              BMS Sem 3 Timetable
-            </button>
-            <button type="button" class="sidebar-prompt" data-prompt="What is the admission process through CUET and DU CSAS?">
-              CUET &amp; DU CSAS Admissions
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2" stroke="currentColor" stroke-width="1.8" fill="none" />
+                <path d="M16 2v4M8 2v4M3 10h18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <span>Timetable</span>
             </button>
             <button type="button" class="sidebar-prompt" data-prompt="What is the annual fee structure for undergraduate courses?">
-              Undergraduate Fee Structure
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <path d="M6 4h11M6 9h11M6 4c3.5 0 6 2 6 5s-2.5 5-6 5h1l6 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>Fee Structure</span>
             </button>
-            <button type="button" class="sidebar-prompt" data-prompt="What are the college office contact details and location?">
-              Campus Location &amp; Contact
+            <button type="button" class="sidebar-prompt" data-prompt="What is the admission process through CUET and DU CSAS?">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <path d="M22 10L12 5 2 10l10 5 10-5z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round" />
+                <path d="M6 12.5V17c0 1.7 2.7 3 6 3s6-1.3 6-3v-4.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" />
+              </svg>
+              <span>Admissions</span>
+            </button>
+            <button type="button" class="sidebar-prompt" data-prompt="What placements, scholarships, and facilities are available?">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <rect x="3" y="7" width="18" height="13" rx="2" stroke="currentColor" stroke-width="1.8" fill="none" />
+                <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" stroke="currentColor" stroke-width="1.8" fill="none" />
+              </svg>
+              <span>Placements</span>
             </button>
           </div>
         </section>
-
-        <section class="sidebar-section" id="faqSidebarSection" aria-label="Frequently Asked Questions">
-          <h2 class="sidebar-heading">Suggested FAQs</h2>
-          <div class="sidebar-prompts" id="sidebarFaqs"></div>
-        </section>
       </div>
 
-      <section class="status-card" id="statusCard" aria-label="System Status" role="status" aria-live="polite">
-        <div class="status-card-head">
+      <footer class="status-card" id="statusCard" aria-label="System Status" role="status" aria-live="polite">
+        <div class="status-line">
           <span class="status-indicator" id="statusIndicator">
             <span class="status-dot" aria-hidden="true"></span>
             <span id="backendName">Connecting…</span>
           </span>
-          <span class="status-tag" id="embedTag">Local Index</span>
+          <span class="status-model" id="chatModelName">—</span>
         </div>
-        <dl class="status-metrics">
-          <div>
-            <dt>Chat Model</dt>
-            <dd id="chatModelName">—</dd>
-          </div>
-          <div>
-            <dt>Embeddings</dt>
-            <dd id="embedModelName">—</dd>
-          </div>
-          <div>
-            <dt>Knowledge Base</dt>
-            <dd id="indexCount">—</dd>
-          </div>
-        </dl>
-      </section>
+        <div class="status-line status-line-meta">
+          <span class="status-tag" id="embedTag">Local</span>
+          <span class="status-sep" aria-hidden="true">·</span>
+          <span class="status-meta-item" id="embedModelName">—</span>
+          <span class="status-sep" aria-hidden="true">·</span>
+          <span class="status-meta-item" id="indexCount">—</span>
+        </div>
+      </footer>
     </aside>
 
     <div class="main-column">
@@ -105,16 +105,19 @@
             class="icon-btn"
             id="sidebarToggleBtn"
             aria-label="Toggle sidebar"
-            aria-expanded="true"
+            aria-expanded="false"
             title="Toggle sidebar"
           >
-            <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
-              <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="1.8" fill="none" />
+              <path d="M9 4v16" stroke="currentColor" stroke-width="1.8" />
             </svg>
           </button>
-          <div class="topbar-title">
-            <h1>Keshav Buddy</h1>
-            <p>Keshav Mahavidyalaya · University of Delhi</p>
+          <div class="topbar-brand">
+            <span class="topbar-logo" aria-hidden="true">KB</span>
+            <div class="topbar-title">
+              <h1>Keshav Buddy</h1>
+            </div>
           </div>
         </div>
 
@@ -126,11 +129,11 @@
             aria-label="Switch to dark mode"
             title="Toggle Light / Dark theme"
           >
-            <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
               <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2" fill="none" />
               <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
-            <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
               <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" />
             </svg>
             <span class="theme-label" id="themeLabel">Light</span>
@@ -142,7 +145,7 @@
             id="ragToggle"
             role="switch"
             aria-checked="true"
-            aria-label="RAG Mode: ON (Keshav Buddy)"
+            aria-label="RAG Mode: ON (Grounded · Official Records)"
           >
             <span class="switch-track" aria-hidden="true">
               <span class="switch-thumb"></span>
@@ -160,33 +163,41 @@
 
       <main class="workspace" id="workspace">
         <section class="welcome" id="welcomeState" aria-label="Welcome">
-          <div class="welcome-badge">Keshav Mahavidyalaya · Official Helpdesk AI</div>
-          <h2>Ask anything about KMV records, timetables &amp; admissions</h2>
-          <p class="welcome-sub" id="modeHint">
-            Grounded answers cite indexed college documents and attach verified page previews.
-          </p>
+          <div class="welcome-badge" aria-hidden="true">KB</div>
+          <h2>How can I help you today?</h2>
+          <p class="welcome-sub">Keshav Mahavidyalaya · University of Delhi</p>
           <div class="welcome-grid" id="welcomeCards">
-            <button type="button" class="welcome-card" data-prompt="B.Com Hons Sem 1 Section B timetable">
-              <strong>Timetables &amp; Classes</strong>
-              <span>B.Com (H) Sem 1 Sec B schedule, rooms &amp; faculty</span>
+            <button type="button" class="suggestion-chip" data-prompt="B.Com Hons Sem 1 Section B timetable">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2" stroke="currentColor" stroke-width="1.8" fill="none" />
+                <path d="M16 2v4M8 2v4M3 10h18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <span>B.Com (H) Sem 1 timetable</span>
             </button>
-            <button type="button" class="welcome-card" data-prompt="What is the admission process through CUET and DU CSAS?">
-              <strong>Admissions &amp; CSAS</strong>
-              <span>CUET eligibility, seat matrix &amp; counselling steps</span>
+            <button type="button" class="suggestion-chip" data-prompt="What is the admission process through CUET and DU CSAS?">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <path d="M22 10L12 5 2 10l10 5 10-5z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round" />
+                <path d="M6 12.5V17c0 1.7 2.7 3 6 3s6-1.3 6-3v-4.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" />
+              </svg>
+              <span>CUET &amp; CSAS admissions</span>
             </button>
-            <button type="button" class="welcome-card" data-prompt="What is the annual fee structure for undergraduate courses?">
-              <strong>Courses &amp; Fee Structure</strong>
-              <span>Tuition, annual charges &amp; category concessions</span>
+            <button type="button" class="suggestion-chip" data-prompt="What is the annual fee structure for undergraduate courses?">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <path d="M6 4h11M6 9h11M6 4c3.5 0 6 2 6 5s-2.5 5-6 5h1l6 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>Undergraduate fee structure</span>
             </button>
-            <button type="button" class="welcome-card" data-prompt="What placements, scholarships, and facilities are available?">
-              <strong>Campus &amp; Placements</strong>
-              <span>Library, labs, societies, scholarships &amp; cells</span>
+            <button type="button" class="suggestion-chip" data-prompt="What placements, scholarships, and facilities are available?">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <rect x="3" y="7" width="18" height="13" rx="2" stroke="currentColor" stroke-width="1.8" fill="none" />
+                <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" stroke="currentColor" stroke-width="1.8" fill="none" />
+              </svg>
+              <span>Placements &amp; facilities</span>
             </button>
           </div>
-          <div class="welcome-faqs" id="chips" aria-label="Suggested questions"></div>
         </section>
 
-        <section class="chat" id="chat" aria-live="polite" aria-label="Chat conversation" hidden></section>
+        <section class="chat hidden" id="chat" aria-live="polite" aria-label="Chat conversation" hidden></section>
       </main>
 
       <div class="composer-dock">
@@ -196,28 +207,28 @@
             <textarea
               id="input"
               rows="1"
-              placeholder="Ask about timetables, admissions, fees, faculty, or campus facilities…"
+              placeholder="Message Keshav Buddy…"
               autocomplete="off"
               maxlength="500"
             ></textarea>
             <button type="submit" class="send" id="send" aria-label="Send question">
-              <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
-                <path d="M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a1 1 0 0 0-1.39 1.1l1.3 6.05 10.03 1.25-10.03 1.25-1.3 6.05a1 1 0 0 0 1.39 1.1z" fill="currentColor" />
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </button>
           </div>
           <div class="composer-foot">
             <span class="hint"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for new line</span>
             <span class="disclaimer">
-              Verify critical notices on <a href="https://keshav.du.ac.in" target="_blank" rel="noopener">keshav.du.ac.in</a>
+              Verify notices on <a href="https://keshav.du.ac.in" target="_blank" rel="noopener">keshav.du.ac.in</a>
             </span>
           </div>
         </form>
       </div>
 
       <button type="button" class="scroll-btn" id="scrollBtn" aria-label="Scroll to latest message" hidden>
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-          <path d="M12 16l-6-6 1.4-1.4L12 13.2l4.6-4.6L18 10z" fill="currentColor" />
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M12 5v14M5 12l7 7 7-7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
     </div>

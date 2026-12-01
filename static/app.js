@@ -4,7 +4,6 @@ const sidebarToggleBtnEl = document.getElementById("sidebarToggleBtn");
 const sidebarCloseBtnEl = document.getElementById("sidebarCloseBtn");
 const newChatBtnEl = document.getElementById("newChatBtn");
 const quickPromptsEl = document.getElementById("quickPrompts");
-const sidebarFaqsEl = document.getElementById("sidebarFaqs");
 const statusCardEl = document.getElementById("statusCard");
 const backendNameEl = document.getElementById("backendName");
 const embedTagEl = document.getElementById("embedTag");
@@ -18,13 +17,11 @@ const ragToggleEl = document.getElementById("ragToggle");
 const modeTitleEl = document.getElementById("modeTitle");
 const modeBadgeEl = document.getElementById("modeBadge");
 const modeNameEl = document.getElementById("modeName");
-const modeHintEl = document.getElementById("modeHint");
 
 const workspaceEl = document.getElementById("workspace");
 const welcomeStateEl = document.getElementById("welcomeState");
 const welcomeCardsEl = document.getElementById("welcomeCards");
 const chatEl = document.getElementById("chat");
-const chipsEl = document.getElementById("chips");
 const formEl = document.getElementById("composer");
 const inputEl = document.getElementById("input");
 const sendEl = document.getElementById("send");
@@ -36,8 +33,8 @@ let busy = false;
 let useRagMode = true;
 
 const SEND_ICON =
-  '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">' +
-  '<path d="M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a1 1 0 0 0-1.39 1.1l1.3 6.05 10.03 1.25-10.03 1.25-1.3 6.05a1 1 0 0 0 1.39 1.1z" fill="currentColor"/></svg>';
+  '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">' +
+  '<path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const SHIELD_ICON =
   '<svg class="refusal-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">' +
@@ -75,12 +72,18 @@ function isMobileViewport() {
   return window.matchMedia("(max-width: 900px)").matches;
 }
 
+function syncSidebarExpanded() {
+  if (!sidebarToggleBtnEl) return;
+  const expanded = isMobileViewport()
+    ? appShellEl.classList.contains("sidebar-open")
+    : !appShellEl.classList.contains("sidebar-collapsed");
+  sidebarToggleBtnEl.setAttribute("aria-expanded", String(expanded));
+}
+
 function closeMobileSidebar() {
   appShellEl.classList.remove("sidebar-open");
   if (sidebarBackdropEl) sidebarBackdropEl.hidden = true;
-  if (sidebarToggleBtnEl && isMobileViewport()) {
-    sidebarToggleBtnEl.setAttribute("aria-expanded", "false");
-  }
+  syncSidebarExpanded();
 }
 
 function toggleSidebar() {
@@ -88,11 +91,10 @@ function toggleSidebar() {
     const opening = !appShellEl.classList.contains("sidebar-open");
     appShellEl.classList.toggle("sidebar-open", opening);
     if (sidebarBackdropEl) sidebarBackdropEl.hidden = !opening;
-    sidebarToggleBtnEl.setAttribute("aria-expanded", String(opening));
   } else {
-    const collapsed = appShellEl.classList.toggle("sidebar-collapsed");
-    sidebarToggleBtnEl.setAttribute("aria-expanded", String(!collapsed));
+    appShellEl.classList.toggle("sidebar-collapsed");
   }
+  syncSidebarExpanded();
 }
 
 /* Formatting & Markdown */
@@ -230,15 +232,25 @@ function scrollToBottom(force) {
 }
 
 function showChatView() {
-  if (welcomeStateEl) welcomeStateEl.hidden = true;
+  if (welcomeStateEl) {
+    welcomeStateEl.classList.add("hidden");
+    welcomeStateEl.hidden = true;
+  }
+  chatEl.classList.remove("hidden");
   chatEl.hidden = false;
+  workspaceEl.classList.add("chat-active");
 }
 
 function resetToWelcome() {
   if (busy) return;
   chatEl.innerHTML = "";
+  chatEl.classList.add("hidden");
   chatEl.hidden = true;
-  if (welcomeStateEl) welcomeStateEl.hidden = false;
+  if (welcomeStateEl) {
+    welcomeStateEl.classList.remove("hidden");
+    welcomeStateEl.hidden = false;
+  }
+  workspaceEl.classList.remove("chat-active");
   scrollBtnEl.hidden = true;
   closeMobileSidebar();
   inputEl.focus();
@@ -253,7 +265,7 @@ function addMessage(role, html) {
 
   if (role === "bot") {
     avatar.classList.add("bot-avatar");
-    avatar.textContent = "KMV";
+    avatar.textContent = "KB";
   } else {
     avatar.classList.add("user-avatar");
     avatar.textContent = "You";
@@ -288,11 +300,6 @@ function updateMode() {
   modeTitleEl.textContent = `RAG Mode: ${state}`;
   if (modeBadgeEl) modeBadgeEl.textContent = state;
   modeNameEl.textContent = modeName;
-  if (modeHintEl) {
-    modeHintEl.textContent = useRagMode
-      ? "Grounded answers cite indexed college documents and attach verified page previews."
-      : "Standalone LLM answers are not grounded in college records; verify college-specific claims.";
-  }
 }
 
 /* Badges, Refusal Detection & Citations */
@@ -623,39 +630,7 @@ async function copyText(button, text) {
   setTimeout(() => { button.textContent = "Copy"; }, 1500);
 }
 
-/* API Data Loaders */
-async function loadFaqs() {
-  try {
-    const response = await fetch("/api/faqs");
-    if (!response.ok) throw new Error(`Server returned ${response.status}`);
-    const data = await response.json();
-    const questions = data.questions || [];
-
-    chipsEl.replaceChildren();
-    if (sidebarFaqsEl) sidebarFaqsEl.replaceChildren();
-
-    questions.forEach((question) => {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "chip";
-      chip.textContent = question;
-      chip.addEventListener("click", () => ask(question));
-      chipsEl.appendChild(chip);
-
-      if (sidebarFaqsEl) {
-        const sideBtn = document.createElement("button");
-        sideBtn.type = "button";
-        sideBtn.className = "sidebar-prompt";
-        sideBtn.textContent = question;
-        sideBtn.addEventListener("click", () => ask(question));
-        sidebarFaqsEl.appendChild(sideBtn);
-      }
-    });
-  } catch (error) {
-    console.error("Failed to load FAQs", error);
-  }
-}
-
+/* Health Check */
 async function checkHealth() {
   try {
     const response = await fetch("/api/health");
@@ -663,7 +638,7 @@ async function checkHealth() {
     const data = await response.json();
     updateProvider(data.backend || data.provider);
     if (embedTagEl) {
-      embedTagEl.textContent = data.embed_provider === "local" ? "Local Embeddings" : "Cloud Embeddings";
+      embedTagEl.textContent = data.embed_provider === "local" ? "Local" : "Cloud";
     }
     if (chatModelNameEl) chatModelNameEl.textContent = data.chat_model || "—";
     if (embedModelNameEl) embedModelNameEl.textContent = data.embed_model || "—";
@@ -723,6 +698,7 @@ async function ask(question) {
   if (busy || !question) return;
 
   closeMobileSidebar();
+  showChatView();
   const requestedRagMode = useRagMode;
   setBusy(true);
   inputEl.value = "";
@@ -851,6 +827,7 @@ if (sidebarToggleBtnEl) sidebarToggleBtnEl.addEventListener("click", toggleSideb
 if (sidebarCloseBtnEl) sidebarCloseBtnEl.addEventListener("click", closeMobileSidebar);
 if (sidebarBackdropEl) sidebarBackdropEl.addEventListener("click", closeMobileSidebar);
 if (newChatBtnEl) newChatBtnEl.addEventListener("click", resetToWelcome);
+window.addEventListener("resize", syncSidebarExpanded);
 
 [quickPromptsEl, welcomeCardsEl].forEach((container) => {
   if (!container) return;
@@ -866,7 +843,7 @@ workspaceEl.addEventListener("scroll", () => {
 scrollBtnEl.addEventListener("click", () => scrollToBottom(true));
 
 initTheme();
+syncSidebarExpanded();
 updateMode();
-loadFaqs();
 checkHealth();
 inputEl.focus();
