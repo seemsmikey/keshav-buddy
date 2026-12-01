@@ -10,7 +10,13 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.utils import safe_join
 
 import config
-from rag import RAGEngine
+from rag import (
+    RAGEngine,
+    TIMETABLE_DOCUMENT,
+    TIMETABLE_QUERY,
+    is_refusal,
+    strip_refusal_prefix,
+)
 
 app = Flask(__name__, static_folder=str(config.STATIC_DIR), static_url_path="")
 engine = RAGEngine()
@@ -32,7 +38,17 @@ def _source_path(filename: str) -> Path | None:
     return resolved
 
 
-def _preview_files(sources: list[dict]) -> list[str]:
+def _preview_files(
+    sources: list[dict],
+    *,
+    answer: str = "",
+    question: str = "",
+    use_rag: bool = True,
+) -> list[str]:
+    if not use_rag or not sources or (answer and is_refusal(answer)):
+        return []
+
+    is_timetable_question = bool(TIMETABLE_QUERY.search(question)) if question else True
     preview_files = []
     seen = set()
     for source in sources:
@@ -44,6 +60,13 @@ def _preview_files(sources: list[dict]) -> list[str]:
         if not filename:
             continue
         candidate = str(filename)
+        if (
+            question
+            and not is_timetable_question
+            and TIMETABLE_DOCUMENT.search(candidate)
+            and float(source.get("score") or 0.0) < 0.3
+        ):
+            continue
         if candidate in seen or _source_path(candidate) is None:
             continue
         seen.add(candidate)
@@ -150,7 +173,18 @@ def chat():
     except Exception as exc:  # noqa: BLE001 - surface a friendly error to the client
         return jsonify({"error": f"Failed to generate an answer: {exc}"}), 500
 
-    result["preview_files"] = _preview_files(result.get("sources", []))
+    answer_text, has_marker = strip_refusal_prefix(str(result.get("answer") or ""))
+    result["answer"] = answer_text
+    if use_rag and (has_marker or is_refusal(answer_text)):
+        result["sources"] = []
+        result["preview_files"] = []
+    else:
+        result["preview_files"] = _preview_files(
+            result.get("sources", []),
+            answer=answer_text,
+            question=question,
+            use_rag=use_rag,
+        )
     return jsonify(result)
 
 
@@ -165,10 +199,50 @@ def chat_stream():
         return jsonify({"error": "'use_rag' must be a boolean."}), 400
 
     def generate():
+        answer_parts: list[str] = []
+        sent_non_empty_sources = False
+        last_sources_meta: dict = {}
         try:
             for event in engine.stream_answer(question, use_rag=use_rag):
-                if event.get("type") == "sources":
-                    event["preview_files"] = _preview_files(event.get("sources", []))
+                event_type = event.get("type")
+                if event_type == "sources":
+                    sources = event.get("sources", []) if use_rag else []
+                    preview_files = _preview_files(
+                        sources,
+                        question=question,
+                        use_rag=use_rag,
+                    )
+                    if not preview_files and not sources:
+                        event["sources"] = []
+                    event["preview_files"] = preview_files
+                    sent_non_empty_sources = bool(event["sources"] or preview_files)
+                    last_sources_meta = {
+                        "provider": event.get("provider"),
+                        "provider_mode": event.get("provider_mode"),
+                        "use_rag": event.get("use_rag", use_rag),
+                    }
+                elif event_type == "token":
+                    token_text = str(event.get("token") or "")
+                    if not answer_parts:
+                        cleaned_token, token_refused = strip_refusal_prefix(token_text)
+                        if token_refused and cleaned_token == config.REFUSAL_MESSAGE:
+                            token_text = ""
+                        else:
+                            token_text = cleaned_token
+                        event["token"] = token_text
+                    answer_parts.append(token_text)
+                elif event_type == "done":
+                    if use_rag and sent_non_empty_sources and is_refusal("".join(answer_parts)):
+                        yield (
+                            "data: "
+                            + json.dumps({
+                                "type": "sources",
+                                "sources": [],
+                                "preview_files": [],
+                                **last_sources_meta,
+                            })
+                            + "\n\n"
+                        )
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as exc:  # noqa: BLE001
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"

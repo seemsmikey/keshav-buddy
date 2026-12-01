@@ -423,6 +423,41 @@ function autoGrow() {
   inputEl.style.height = `${Math.min(inputEl.scrollHeight, 140)}px`;
 }
 
+function parseRefusalAnswer(rawText) {
+  const raw = String(rawText || "");
+  const markerRe = /^\s*\[NO_ANSWER\](?:\s*[:\-]\s*|\s*)/i;
+  const hadMarker = markerRe.test(raw) || /\[NO_ANSWER\]/i.test(raw);
+  const cleaned = raw.replace(/\[NO_ANSWER\](?:\s*[:\-]\s*|\s*)/gi, "").trimStart();
+
+  if (hadMarker) return { text: cleaned, isRefusal: true };
+
+  const normalized = cleaned.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!normalized || normalized.length > 500 || /\|\s*:?-{3,}/.test(cleaned)) {
+    return { text: cleaned, isRefusal: false };
+  }
+
+  const refusalPhrases = [
+    "no information",
+    "not mentioned in the provided",
+    "do not have information",
+    "don't have information",
+    "does not have information",
+    "i could not find this in the official college records",
+    "not available in the official college records",
+    "not mentioned in the official college records",
+    "कोई जानकारी नहीं",
+    "उपलब्ध संदर्भ में",
+    "जानकारी उपलब्ध नहीं",
+    "उल्लेख नहीं है",
+    "jankari uplabdh nahi",
+    "jaankari uplabdh nahi",
+    "koi jankari nahi",
+    "koi jaankari nahi",
+  ];
+  const isRefusal = refusalPhrases.some((phrase) => normalized.includes(phrase));
+  return { text: cleaned, isRefusal };
+}
+
 function appendStreamEvent(event, state, bubble) {
   if (event.type === "sources") {
     state.sources = event.sources || [];
@@ -431,9 +466,14 @@ function appendStreamEvent(event, state, bubble) {
     if (event.provider) updateProvider(event.provider);
   } else if (event.type === "token") {
     state.answer += event.token || "";
+    const parsed = parseRefusalAnswer(state.answer);
+    if (parsed.isRefusal) {
+      state.sources = [];
+      state.previewFiles = [];
+    }
     const stick = atBottom();
-    bubble.dataset.plain = state.answer;
-    bubble.innerHTML = formatAnswer(state.answer) + typingHtml();
+    bubble.dataset.plain = parsed.text;
+    bubble.innerHTML = formatAnswer(parsed.text) + typingHtml();
     if (stick) scrollToBottom(true);
   } else if (event.type === "error") {
     throw new Error(event.error || "The backend could not complete this answer.");
@@ -473,9 +513,10 @@ async function ask(question) {
     const contentType = response.headers.get("content-type") || "";
     if (contentType.includes("application/json")) {
       const result = await response.json();
-      state.answer = result.answer || "";
-      state.sources = result.sources || [];
-      state.previewFiles = result.preview_files || [];
+      const parsed = parseRefusalAnswer(result.answer || "");
+      state.answer = parsed.text;
+      state.sources = parsed.isRefusal ? [] : (result.sources || []);
+      state.previewFiles = parsed.isRefusal ? [] : (result.preview_files || []);
       state.showRagSources = typeof result.use_rag === "boolean" ? result.use_rag : requestedRagMode;
       if (result.provider) updateProvider(result.provider);
       botBubble.dataset.plain = state.answer;
@@ -516,6 +557,12 @@ async function ask(question) {
     buffer += decoder.decode();
     consumeBuffer(true);
 
+    const parsed = parseRefusalAnswer(state.answer);
+    state.answer = parsed.text;
+    if (parsed.isRefusal) {
+      state.sources = [];
+      state.previewFiles = [];
+    }
     botBubble.dataset.plain = state.answer;
     botBubble.innerHTML = formatAnswer(state.answer || "(No answer was generated.)");
     renderPreviews(botBubble, state.previewFiles);

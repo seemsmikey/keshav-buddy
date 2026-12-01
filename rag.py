@@ -20,6 +20,202 @@ TIMETABLE_QUERY = re.compile(
 )
 TIMETABLE_DOCUMENT = re.compile(r"(?:timetable|time[\s_-]*table|schedule)", re.I)
 
+REFUSAL_MARKER = "[NO_ANSWER]"
+REFUSAL_MARKER_RE = re.compile(r"^\s*\[NO_ANSWER\](?:\s*[:\-]\s*|\s*)", re.I)
+GENERIC_BM25_TOKENS = frozenset({"college", "keshav", "mahavidyalaya"})
+
+BM25_TOKEN_ALIASES = {
+    "clg": "college",
+}
+
+BM25_STOPWORDS = frozenset({
+    # English stopwords and conversational filler
+    "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "but",
+    "by", "can", "could", "did", "do", "does", "doing", "for", "from", "get",
+    "give", "had", "has", "have", "having", "he", "her", "here", "hers", "him",
+    "his", "how", "i", "if", "in", "into", "is", "it", "its", "just", "let",
+    "me", "more", "most", "must", "my", "no", "nor", "not", "of", "on", "or",
+    "our", "ours", "out", "over", "please", "pls", "plz", "shall", "she",
+    "should", "so", "some", "such", "tell", "than", "that", "the", "their",
+    "theirs", "them", "then", "there", "these", "they", "this", "those",
+    "through", "to", "too", "under", "until", "up", "us", "very", "was", "we",
+    "were", "what", "when", "where", "which", "while", "who", "whom", "whose",
+    "why", "will", "with", "would", "you", "your", "yours",
+    # Hinglish / transliterated Hindi stopwords and filler
+    "aap", "aapka", "aapke", "aapki", "ab", "abhi", "apna", "apne", "apni",
+    "aur", "bata", "bataiye", "batana", "batao", "bhai", "bhi", "chahiye",
+    "de", "dena", "dijiye", "diya", "hai", "hain", "hamara", "hamare",
+    "hamari", "hi", "ho", "hoga", "hogi", "honge", "hota", "hote", "hoti",
+    "hum", "humara", "humare", "humari", "iss", "jaankari", "jankari", "ji",
+    "ka", "kab", "kaha", "kahan", "kaise", "kar", "kare", "karen", "karke",
+    "karna", "karo", "kaun", "kaunsa", "kaunse", "kaunsi", "ke", "ki",
+    "kidhar", "kitna", "kitne", "kitni", "ko", "koi", "kuch", "kya", "kyu",
+    "kyun", "le", "lena", "liye", "lo", "maaf", "maam", "madam", "mai",
+    "main", "mein", "mera", "mere", "meri", "mila", "milega", "milegi",
+    "mili", "milta", "milti", "na", "nahi", "nahin", "ne", "par", "pe",
+    "per", "sab", "se", "sir", "tak", "tha", "thi", "toh", "tum", "tumhara",
+    "tumhare", "tumhari", "uss", "wala", "wale", "wali", "wo", "woh", "ya",
+    "yaar", "ye", "yeh",
+})
+
+
+def _bm25_tokens(tokens: list[str]) -> list[str]:
+    """Normalize aliases and drop English/Hinglish filler tokens for BM25."""
+    normalized: list[str] = []
+    for token in tokens:
+        mapped = BM25_TOKEN_ALIASES.get(token, token)
+        if mapped not in BM25_STOPWORDS:
+            normalized.append(mapped)
+    return normalized
+
+
+def strip_refusal_prefix(reply: str) -> tuple[str, bool]:
+    """Strip an optional leading [NO_ANSWER] marker and report if it was present."""
+    raw = reply or ""
+    if REFUSAL_MARKER_RE.match(raw):
+        cleaned = REFUSAL_MARKER_RE.sub("", raw, count=1).strip()
+        return (cleaned or config.REFUSAL_MESSAGE), True
+    if REFUSAL_MARKER.lower() in raw.lower():
+        cleaned = re.sub(r"\[NO_ANSWER\](?:\s*[:\-]\s*|\s*)", "", raw, flags=re.I).strip()
+        return (cleaned or config.REFUSAL_MESSAGE), True
+    return raw, False
+
+
+def is_refusal(reply: str) -> bool:
+    """Return True when the model reply is an out-of-scope refusal."""
+    cleaned, has_marker = strip_refusal_prefix(reply or "")
+    if has_marker:
+        return True
+
+    text = " ".join(cleaned.lower().split())
+    if not text:
+        return False
+
+    refusal_msg = " ".join((config.REFUSAL_MESSAGE or "").lower().split())
+    if refusal_msg and refusal_msg in text:
+        return True
+
+    if len(text) > 500 or "|---" in text or "| ---" in text or "\n| " in cleaned:
+        return False
+
+    english_scope = (
+        "official college record",
+        "college records",
+        "provided context",
+        "retrieved context",
+        "provided document",
+    )
+    english_negative = (
+        "not ",
+        "no ",
+        "n't ",
+        "cannot",
+        "unable",
+        "not found",
+        "not available",
+        "not mentioned",
+        "does not contain",
+        "do not contain",
+    )
+    if any(marker in text for marker in english_scope) and any(
+        neg in text for neg in english_negative
+    ):
+        return True
+
+    if any(
+        phrase in text
+        for phrase in (
+            "no information",
+            "not mentioned in the provided",
+            "do not have information",
+            "don't have information",
+            "does not have information",
+            "doesn't have information",
+            "i could not find this in the",
+            "not available in the official",
+            "not mentioned in the official",
+            "information is not available in the",
+            "i cannot answer this based on",
+        )
+    ):
+        return True
+
+    indic_scope = (
+        "आधिकारिक कॉलेज रिकॉर्ड",
+        "कॉलेज रिकॉर्ड",
+        "कॉलेज के रिकॉर्ड",
+        "दिए गए संदर्भ",
+        "उपलब्ध संदर्भ में",
+        "उपलब्ध संदर्भ",
+        "दिए गए दस्तावेज़",
+        "उपलब्ध दस्तावेज़",
+        "records mein",
+        "records me",
+        "context mein",
+        "context me",
+        "dastavez",
+    )
+    indic_negative = (
+        "उपलब्ध नहीं",
+        "मौजूद नहीं",
+        "उल्लेख नहीं",
+        "जानकारी नहीं",
+        "नहीं मिली",
+        "नहीं मिला",
+        "नहीं है",
+        "nahi hai",
+        "nahin hai",
+        "uplabdh nahi",
+        "available nahi",
+        "jankari nahi",
+        "jaankari nahi",
+        "nahi mila",
+        "nahi mili",
+        "nahi di",
+    )
+    if any(marker in text for marker in indic_scope) and any(
+        neg in text for neg in indic_negative
+    ):
+        return True
+
+    if any(
+        phrase in text
+        for phrase in (
+            "कोई जानकारी नहीं है",
+            "कोई जानकारी नहीं",
+            "उपलब्ध संदर्भ में",
+        )
+    ) and any(neg in text for neg in ("नहीं", "उपलब्ध नहीं", "उल्लेख नहीं")):
+        return True
+
+    apology_markers = (
+        "क्षमा करें",
+        "माफ़ कीजिए",
+        "माफ कीजिए",
+        "माफ़ करें",
+        "माफ करें",
+        "sorry",
+        "maaf",
+        "kshama",
+    )
+    apology_unavailable = (
+        "जानकारी उपलब्ध नहीं",
+        "कोई जानकारी नहीं",
+        "उपलब्ध नहीं है",
+        "उल्लेख नहीं है",
+        "jankari uplabdh nahi",
+        "jaankari uplabdh nahi",
+        "koi jankari nahi",
+        "koi jaankari nahi",
+        "uplabdh nahi hai",
+    )
+    return any(marker in text for marker in apology_markers) and any(
+        phrase in text for phrase in apology_unavailable
+    )
+
+
+_is_refusal = is_refusal
+
 
 def _filename_match_tokens(filename: str) -> set[str]:
     stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -28,9 +224,9 @@ def _filename_match_tokens(filename: str) -> set[str]:
 
 
 def _query_match_tokens(question: str) -> set[str]:
-    tokens = set(tokenize_text(question))
+    tokens = set(_bm25_tokens(tokenize_text(question)))
     collapsed = re.sub(r"\b([a-zA-Z])\s*\.\s*([a-zA-Z]+)\b", r"\1\2", question)
-    tokens.update(tokenize_text(collapsed))
+    tokens.update(_bm25_tokens(tokenize_text(collapsed)))
     return tokens
 
 
@@ -107,10 +303,14 @@ class RAGEngine:
         dense_order = np.argsort(-dense_scores)
 
         corpus_tokens = [
-            chunk.get("tokens") or tokenize_text(chunk["text"])
+            _bm25_tokens(chunk.get("tokens") or tokenize_text(chunk["text"]))
             for chunk in store.chunks
         ]
-        bm25_scores = BM25Okapi(corpus_tokens).get_scores(tokenize_text(question))
+        query_tokens = _bm25_tokens(tokenize_text(question))
+        if any(corpus_tokens) and query_tokens:
+            bm25_scores = BM25Okapi(corpus_tokens).get_scores(query_tokens)
+        else:
+            bm25_scores = np.zeros(len(store.chunks), dtype=np.float64)
         bm25_order = np.argsort(-bm25_scores)
 
         reciprocal_rank_constant = 60
@@ -118,24 +318,40 @@ class RAGEngine:
         for rank, index in enumerate(dense_order, start=1):
             fusion_scores[index] += 1 / (reciprocal_rank_constant + rank)
         for rank, index in enumerate(bm25_order, start=1):
-            fusion_scores[index] += 1 / (reciprocal_rank_constant + rank)
+            if bm25_scores[index] > 0:
+                fusion_scores[index] += 1 / (reciprocal_rank_constant + rank)
 
         max_fusion_score = 2 / (reciprocal_rank_constant + 1)
         order = np.argsort(-fusion_scores)
         has_bm25_hits = bool(bm25_scores.size and bm25_scores.max() > 0)
         large_corpus = len(store.chunks) > 20
+        is_timetable_query = bool(TIMETABLE_QUERY.search(question))
+        specific_query_tokens = set(query_tokens) - GENERIC_BM25_TOKENS
         results = []
         for index in order:
             dense_score = float(dense_scores[index])
             if dense_score < config.MIN_SCORE:
                 continue
+            chunk_obj = store.chunks[int(index)]
+            doc_name = (
+                chunk_obj.get("source_file")
+                or chunk_obj.get("filename")
+                or chunk_obj.get("source")
+                or ""
+            )
+            if not is_timetable_query and TIMETABLE_DOCUMENT.search(doc_name):
+                has_specific_overlap = bool(
+                    specific_query_tokens & set(corpus_tokens[int(index)])
+                )
+                if not has_specific_overlap and dense_score < 0.75:
+                    continue
             if large_corpus:
-                text_tokens = tokenize_text(store.chunks[int(index)]["text"])
+                text_tokens = tokenize_text(chunk_obj["text"])
                 if len(set(text_tokens)) < 8:
                     continue
                 if has_bm25_hits and dense_score < 0.75 and float(bm25_scores[index]) <= 0:
                     continue
-            chunk = dict(store.chunks[int(index)])
+            chunk = dict(chunk_obj)
             chunk["dense_score"] = dense_score
             chunk["score"] = float(fusion_scores[index] / max_fusion_score)
             results.append(chunk)
@@ -238,6 +454,12 @@ class RAGEngine:
             else question
         )
         system_prompt = config.SYSTEM_PROMPT if use_rag else config.STANDALONE_SYSTEM_PROMPT
+        if use_rag:
+            system_prompt += (
+                f"\n\nIf the provided context does not clearly contain the answer to the "
+                f"question, you MUST start your response with the exact prefix {REFUSAL_MARKER} "
+                "followed by a brief polite refusal."
+            )
         if use_rag and TIMETABLE_QUERY.search(question):
             system_prompt += (
                 "\n\nFor timetable or schedule questions, use all relevant timetable pages in "
@@ -292,6 +514,9 @@ class RAGEngine:
 
         messages = self._build_messages(question, contexts, use_rag=use_rag)
         reply, provider = self._chat(messages)
+        reply, has_marker = strip_refusal_prefix(reply)
+        if use_rag and (has_marker or is_refusal(reply)):
+            sources = []
         return {
             "answer": reply,
             "sources": sources,
@@ -317,17 +542,74 @@ class RAGEngine:
 
         messages = self._build_messages(question, contexts, use_rag=use_rag)
         if config.PROVIDER == "ollama":
-            yield {
-                "type": "sources",
-                "sources": sources,
-                "provider": "ollama",
-                "provider_mode": config.PROVIDER,
-                "use_rag": use_rag,
-            }
+            marker_prefix = REFUSAL_MARKER.lower()
+            prefix_buffer = ""
+            sources_sent = False
+            full_reply: list[str] = []
             for token in self._chat_stream(messages):
-                yield {"type": "token", "token": token}
+                if not sources_sent:
+                    prefix_buffer += token
+                    stripped_lead = prefix_buffer.lstrip()
+                    lower_lead = stripped_lead.lower()
+                    if (
+                        len(stripped_lead) <= len(marker_prefix)
+                        and marker_prefix.startswith(lower_lead)
+                    ) or (
+                        lower_lead.startswith(marker_prefix)
+                        and not REFUSAL_MARKER_RE.sub("", stripped_lead, count=1).strip()
+                    ):
+                        continue
+                    has_marker = bool(REFUSAL_MARKER_RE.match(prefix_buffer))
+                    cleaned_lead = (
+                        REFUSAL_MARKER_RE.sub("", prefix_buffer, count=1).lstrip()
+                        if has_marker
+                        else prefix_buffer
+                    )
+                    if use_rag and has_marker:
+                        sources = []
+                    yield {
+                        "type": "sources",
+                        "sources": sources,
+                        "provider": "ollama",
+                        "provider_mode": config.PROVIDER,
+                        "use_rag": use_rag,
+                    }
+                    sources_sent = True
+                    if cleaned_lead:
+                        full_reply.append(cleaned_lead)
+                        yield {"type": "token", "token": cleaned_lead}
+                else:
+                    full_reply.append(token)
+                    yield {"type": "token", "token": token}
+
+            if not sources_sent:
+                cleaned_lead, has_marker = strip_refusal_prefix(prefix_buffer)
+                if use_rag and has_marker:
+                    sources = []
+                yield {
+                    "type": "sources",
+                    "sources": sources,
+                    "provider": "ollama",
+                    "provider_mode": config.PROVIDER,
+                    "use_rag": use_rag,
+                }
+                if cleaned_lead:
+                    full_reply.append(cleaned_lead)
+                    yield {"type": "token", "token": cleaned_lead}
+
+            if use_rag and sources and is_refusal("".join(full_reply)):
+                yield {
+                    "type": "sources",
+                    "sources": [],
+                    "provider": "ollama",
+                    "provider_mode": config.PROVIDER,
+                    "use_rag": use_rag,
+                }
         else:
             reply, provider = self._chat(messages)
+            reply, has_marker = strip_refusal_prefix(reply)
+            if use_rag and (has_marker or is_refusal(reply)):
+                sources = []
             yield {
                 "type": "sources",
                 "sources": sources,
