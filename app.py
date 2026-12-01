@@ -20,11 +20,15 @@ def index():
 
 @app.get("/api/health")
 def health():
+    stats = engine.index_stats()
     return jsonify({
         "status": "ok",
         "college": config.COLLEGE_NAME,
+        "provider": config.PROVIDER,
+        "backend": "Offline Qwen" if config.PROVIDER == "ollama" else "Groq",
         "chat_model": config.CHAT_MODEL,
         "embed_model": config.EMBED_MODEL,
+        **stats,
     })
 
 
@@ -42,9 +46,12 @@ def chat():
     question = (data.get("question") or "").strip()
     if not question:
         return jsonify({"error": "A non-empty 'question' field is required."}), 400
+    use_rag = data.get("use_rag", True)
+    if not isinstance(use_rag, bool):
+        return jsonify({"error": "'use_rag' must be a boolean."}), 400
 
     try:
-        result = engine.answer(question)
+        result = engine.answer(question, use_rag=use_rag)
     except Exception as exc:  # noqa: BLE001 - surface a friendly error to the client
         return jsonify({"error": f"Failed to generate an answer: {exc}"}), 500
 
@@ -57,10 +64,13 @@ def chat_stream():
     question = (data.get("question") or "").strip()
     if not question:
         return jsonify({"error": "A non-empty 'question' field is required."}), 400
+    use_rag = data.get("use_rag", True)
+    if not isinstance(use_rag, bool):
+        return jsonify({"error": "'use_rag' must be a boolean."}), 400
 
     def generate():
         try:
-            for event in engine.stream_answer(question):
+            for event in engine.stream_answer(question, use_rag=use_rag):
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as exc:  # noqa: BLE001
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"

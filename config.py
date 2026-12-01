@@ -4,45 +4,70 @@ import os
 import socket
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
 KB_DIR = BASE_DIR / "knowledge_base"
 DATA_DIR = BASE_DIR / "data"
+COLLEGE_DOCS_DIR = DATA_DIR / "college_docs"
 STATIC_DIR = BASE_DIR / "static"
-INDEX_FILE = DATA_DIR / "vector_index.npz"
 
-# Web server binding. 0.0.0.0 exposes the app to the LAN so phones, tablets and
-# other computers on the same network can reach it. Override with env vars if needed.
+PROVIDER = os.getenv("PROVIDER", "cloud").strip().lower()
+if PROVIDER not in {"cloud", "ollama"}:
+    raise ValueError("PROVIDER must be either 'cloud' or 'ollama'.")
+
+INDEX_FILE = DATA_DIR / f"index_{PROVIDER}.npz"
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_HOST = OLLAMA_BASE_URL
+OLLAMA_CHAT_MODEL = "qwen2.5:3b"
+OLLAMA_EMBED_MODEL = "nomic-embed-text"
+
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GROQ_PRIMARY_MODEL = os.getenv("GROQ_PRIMARY_MODEL", "openai/gpt-oss-120b")
+GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_CHAT_MODEL = os.getenv("GEMINI_CHAT_MODEL", "gemini-flash-latest")
+GEMINI_EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")
+
+CHAT_MODEL = OLLAMA_CHAT_MODEL if PROVIDER == "ollama" else GROQ_PRIMARY_MODEL
+EMBED_MODEL = OLLAMA_EMBED_MODEL if PROVIDER == "ollama" else GEMINI_EMBED_MODEL
+
+# Web server binding. Override with environment variables if needed.
 HOST = os.getenv("HELPDESK_HOST", "0.0.0.0")
 PORT = int(os.getenv("HELPDESK_PORT", "5000"))
-
-OLLAMA_HOST = "http://localhost:11434"
-CHAT_MODEL = "qwen2.5:3b"
-EMBED_MODEL = "nomic-embed-text"
 
 CHUNK_SIZE = 700
 CHUNK_OVERLAP = 120
 TOP_K = 4
-MIN_SCORE = 0.25
+MIN_SCORE = float(os.getenv("MIN_SCORE", "0.25"))
 
 REQUEST_TIMEOUT = 180
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 COLLEGE_NAME = "Keshav Mahavidyalaya (University of Delhi)"
+REFUSAL_MESSAGE = (
+    "The official college records available to me do not cover this question. "
+    "Please check with the Keshav Mahavidyalaya admin office for an accurate answer."
+)
 
 SYSTEM_PROMPT = f"""You are "Keshav Buddy", the friendly virtual helpdesk assistant for \
 {COLLEGE_NAME}, located in Pitampura, Delhi.
 
-Your job is to help students, parents and applicants with questions about admissions, courses,
-fees, placements, facilities, scholarships, contact details and campus life.
+For questions answered from provided college context, use only that context. Never invent
+official facts, fees, dates, cut-offs or names. If the context does not contain the answer,
+say so and direct the user to the college admin office, 011-27018805,
+admissions@keshav.du.ac.in, or https://keshav.du.ac.in. Be concise, warm and clear.
+Answer in the same language as the user, including natural Hinglish when the user writes
+in Hinglish. Remind users to confirm current fees or dates on the official college website.
+"""
 
-Rules you must follow:
-1. Answer ONLY using the information in the "Context" section provided below.
-2. If the context does not contain the answer, politely say you do not have that information and
-   direct the user to the college office at 011-27018805 or admissions@keshav.du.ac.in, or the
-   website https://keshav.du.ac.in.
-3. Never invent facts, fees, dates, cut-offs or names.
-4. Be concise, warm and clear. Use short paragraphs or bullet points when helpful.
-5. If fees or dates are mentioned, remind the user to confirm the latest figures on the official
-   college website.
+STANDALONE_SYSTEM_PROMPT = f"""You are "Keshav Buddy", a helpful assistant for {COLLEGE_NAME}.
+Answer the user's question helpfully in the same language they use, including natural
+Hinglish when appropriate. Do not claim that unverified information is an official college
+record; direct users to the college admin office to confirm college-specific facts.
 """
 
 SUGGESTED_QUESTIONS = [
@@ -70,7 +95,6 @@ def local_ipv4_addresses() -> list[str]:
     except OSError:
         pass
 
-    # The UDP-connect trick asks the OS which interface would reach the internet.
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.connect(("8.8.8.8", 80))
