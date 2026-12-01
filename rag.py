@@ -18,6 +18,10 @@ TIMETABLE_QUERY = re.compile(
     r"\b(?:timetable|time\s*table|schedule|class|period|lecture)\b",
     re.I,
 )
+PDF_OR_SYLLABUS_QUERY = re.compile(
+    r"(?:\bpdf\b|\.pdf\b|\bsyllabus\b)",
+    re.I,
+)
 TIMETABLE_DOCUMENT = re.compile(r"(?:timetable|time[\s_-]*table|schedule)", re.I)
 
 REFUSAL_MARKER = "[NO_ANSWER]"
@@ -26,6 +30,48 @@ GENERIC_BM25_TOKENS = frozenset({"college", "keshav", "mahavidyalaya"})
 
 BM25_TOKEN_ALIASES = {
     "clg": "college",
+    "honours": "hons",
+    "honors": "hons",
+}
+
+ROMAN_SEM_MAP = {
+    "vii": "7",
+    "vi": "6",
+    "v": "5",
+    "iv": "4",
+    "iii": "3",
+    "ii": "2",
+    "i": "1",
+}
+
+ORDINAL_SEM_MAP = {
+    "first": "1",
+    "1st": "1",
+    "second": "2",
+    "2nd": "2",
+    "third": "3",
+    "3rd": "3",
+    "fourth": "4",
+    "4th": "4",
+    "fifth": "5",
+    "5th": "5",
+    "sixth": "6",
+    "6th": "6",
+    "seventh": "7",
+    "7th": "7",
+    "eighth": "8",
+    "8th": "8",
+}
+
+YEAR_TO_SEM_MAP = {
+    "first": "1",
+    "1st": "1",
+    "second": "3",
+    "2nd": "3",
+    "third": "5",
+    "3rd": "5",
+    "fourth": "7",
+    "4th": "7",
 }
 
 BM25_STOPWORDS = frozenset({
@@ -60,13 +106,77 @@ BM25_STOPWORDS = frozenset({
 
 
 def _bm25_tokens(tokens: list[str]) -> list[str]:
-    """Normalize aliases and drop English/Hinglish filler tokens for BM25."""
+    """Normalize aliases, preserve section/sem tokens, and drop filler tokens for BM25."""
     normalized: list[str] = []
-    for token in tokens:
+    idx = 0
+    count = len(tokens)
+    while idx < count:
+        token = tokens[idx]
+        next_tok = tokens[idx + 1] if idx + 1 < count else ""
+        if token in {"section", "sec"} and next_tok in {"a", "b", "c", "d"}:
+            normalized.append(f"section_{next_tok}")
+            idx += 2
+            continue
+        if token in {"sem", "semester"} and (
+            next_tok in ROMAN_SEM_MAP or re.fullmatch(r"[1-8]", next_tok)
+        ):
+            sem_num = ROMAN_SEM_MAP.get(next_tok, next_tok)
+            normalized.append(f"sem{sem_num}")
+            idx += 2
+            continue
         mapped = BM25_TOKEN_ALIASES.get(token, token)
         if mapped not in BM25_STOPWORDS:
             normalized.append(mapped)
+        idx += 1
     return normalized
+
+
+def normalize_timetable_query(question: str) -> str:
+    """Normalize student course, semester, year, and section aliases in a query."""
+    text = question.lower()
+    text = re.sub(r"\bb\s*\.\s*com\b", "bcom", text)
+    text = re.sub(r"\bb\s*\.\s*sc\b", "bsc", text)
+    text = re.sub(r"\bb\s*\.\s*m\s*\.\s*s\b", "bms", text)
+    text = re.sub(r"\bb\s*\.\s*a\b", "ba", text)
+    text = re.sub(r"\bb\s+com\b", "bcom", text)
+    text = re.sub(r"\bb\s+sc\b", "bsc", text)
+    text = re.sub(r"\bb\s+a\b", "ba", text)
+
+    text = re.sub(
+        r"\bbcom\s*(?:\(\s*h(?:ons)?\.?\s*\)|honou?rs|hons\.?)\b",
+        "bcom hons",
+        text,
+    )
+    text = re.sub(r"\bcommerce\s+(?:honou?rs|hons\.?)\b", "bcom hons", text)
+    text = re.sub(r"\bbachelor\s+of\s+management\s+studies\b", "bms", text)
+    text = re.sub(r"\bcomputer\s+science\b", "cs", text)
+    text = re.sub(r"\bbsc\s*(?:\(\s*h(?:ons)?\.?\s*\)|honou?rs|hons\.?)\s+cs\b", "bsc cs", text)
+    text = re.sub(r"\bbsc\s+cs\b", "bsc cs", text)
+    text = re.sub(r"\b(?:maths|math)\b", "mathematics", text)
+    text = re.sub(r"\bpsych\b", "psychology", text)
+
+    text = re.sub(
+        r"\b(?:semester|sem)[\s_-]*(vii|iii|vi|iv|ii|v|i|[1-8])\b",
+        lambda m: f"sem{ROMAN_SEM_MAP.get(m.group(1), m.group(1))}",
+        text,
+    )
+    text = re.sub(
+        r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|eighth|8th)\s+(?:semester|sem)\b",
+        lambda m: f"sem{ORDINAL_SEM_MAP[m.group(1)]}",
+        text,
+    )
+    text = re.sub(
+        r"\b(first|1st|second|2nd|third|3rd|fourth|4th)\s+year\b",
+        lambda m: f"sem{YEAR_TO_SEM_MAP[m.group(1)]}",
+        text,
+    )
+    text = re.sub(r"\b(?:section|sec)[\s_-]*([a-d])\b", r"section_\1", text)
+    return text
+
+
+def is_timetable_or_pdf_query(question: str) -> bool:
+    """Return True when the query asks for a timetable, schedule, syllabus, or PDF."""
+    return bool(TIMETABLE_QUERY.search(question) or PDF_OR_SYLLABUS_QUERY.search(question))
 
 
 def strip_refusal_prefix(reply: str) -> tuple[str, bool]:
@@ -217,17 +327,186 @@ def is_refusal(reply: str) -> bool:
 _is_refusal = is_refusal
 
 
+def _chunk_doc_name(chunk: dict) -> str:
+    return (
+        chunk.get("source_file")
+        or chunk.get("filename")
+        or chunk.get("source")
+        or ""
+    )
+
+
 def _filename_match_tokens(filename: str) -> set[str]:
-    stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
     spaced = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", stem)
-    return set(tokenize_text(spaced.replace("_", " ").replace("-", " ")))
+    tokens = set(_bm25_tokens(tokenize_text(spaced.replace("_", " ").replace("-", " "))))
+    for match in re.finditer(r"(?:^|[_-])sem(?:ester)?[_-]?(\d+)(?:$|[_-])", stem):
+        tokens.add(f"sem{match.group(1)}")
+    for match in re.finditer(r"(?:^|[_-])sec(?:tion)?[_-]?([a-d])(?:$|[_-])", stem):
+        tokens.add(f"section_{match.group(1)}")
+    return tokens
 
 
 def _query_match_tokens(question: str) -> set[str]:
+    normalized_q = normalize_timetable_query(question)
     tokens = set(_bm25_tokens(tokenize_text(question)))
+    tokens.update(_bm25_tokens(tokenize_text(normalized_q)))
     collapsed = re.sub(r"\b([a-zA-Z])\s*\.\s*([a-zA-Z]+)\b", r"\1\2", question)
     tokens.update(_bm25_tokens(tokenize_text(collapsed)))
     return tokens
+
+
+def _parse_doc_metadata(doc_name: str) -> dict[str, object]:
+    stem = doc_name.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
+    parts = set(stem.split("_"))
+
+    course: str | None = None
+    if "physical_science" in stem:
+        course = "bsc_prog_physical_science_cs"
+    elif "mathematical_sciences" in stem:
+        course = "bsc_prog_mathematical_sciences"
+    elif "bcom" in stem:
+        course = "bcom_hons"
+    elif "bms" in parts:
+        course = "bms"
+    elif "psychology" in stem:
+        course = "ba_psychology"
+    elif "bsc" in parts and "cs" in parts:
+        course = "bsc_hons_cs"
+    elif "electronics" in stem:
+        course = "bsc_hons_electronics"
+    elif "mathematics" in stem:
+        course = "bsc_hons_mathematics"
+    elif "physics" in stem:
+        course = "bsc_hons_physics"
+
+    sem_match = re.search(r"(?:^|_)sem[_-]?(\d+)(?:_|$)", stem)
+    sec_match = re.search(r"(?:^|_)sec(?:tion)?[_-]?([a-d])(?:_|$)", stem)
+    doc_kind = (
+        "syllabus"
+        if "syllabus" in parts
+        else ("timetable" if "timetable" in parts or "schedule" in parts else "other")
+    )
+    return {
+        "course": course,
+        "sem": f"sem{sem_match.group(1)}" if sem_match else None,
+        "section": f"section_{sec_match.group(1)}" if sec_match else None,
+        "doc_kind": doc_kind,
+        "is_pdf": doc_name.lower().endswith(".pdf"),
+        "modifiers": parts & {"continuing", "student", "wednesday", "thursday"},
+    }
+
+
+def _parse_query_doc_metadata(question: str) -> dict[str, object]:
+    q_low = question.lower()
+    q_norm = normalize_timetable_query(question)
+
+    course: str | None = None
+    if re.search(r"\bphysical\s+science\b", q_norm):
+        course = "bsc_prog_physical_science_cs"
+    elif re.search(r"\bmathematical\s+sciences?\b", q_norm):
+        course = "bsc_prog_mathematical_sciences"
+    elif re.search(r"\bbcom\b|\bcommerce\b", q_norm):
+        course = "bcom_hons"
+    elif re.search(r"\bbms\b|\bmanagement\s+studies\b", q_norm):
+        course = "bms"
+    elif re.search(r"\bpsychology\b", q_norm):
+        course = "ba_psychology"
+    elif (
+        re.search(r"\bcomputer\s+science\b", q_low)
+        or (re.search(r"\bbsc\b", q_norm) and re.search(r"\bcs\b", q_norm))
+        or re.search(r"\bcs\b", q_norm)
+    ):
+        course = "bsc_hons_cs"
+    elif re.search(r"\belectronics\b", q_norm):
+        course = "bsc_hons_electronics"
+    elif re.search(r"\bmathematics\b", q_norm):
+        course = "bsc_hons_mathematics"
+    elif re.search(r"\bphysics\b", q_norm):
+        course = "bsc_hons_physics"
+
+    # Explicit semester overrides year phrasing (e.g. "second year 4th sem" -> sem4).
+    sem: str | None = None
+    sem_match = re.search(
+        r"\b(?:semester|sem)[\s_-]*(vii|iii|vi|iv|ii|v|i|[1-8])\b",
+        q_low,
+    )
+    if sem_match:
+        raw_sem = sem_match.group(1)
+        sem = f"sem{ROMAN_SEM_MAP.get(raw_sem, raw_sem)}"
+    else:
+        ord_match = re.search(
+            r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|eighth|8th)\s+(?:semester|sem)\b",
+            q_low,
+        )
+        if ord_match:
+            sem = f"sem{ORDINAL_SEM_MAP[ord_match.group(1)]}"
+        else:
+            yr_match = re.search(
+                r"\b(first|1st|second|2nd|third|3rd|fourth|4th)\s+year\b",
+                q_low,
+            )
+            if yr_match:
+                sem = f"sem{YEAR_TO_SEM_MAP[yr_match.group(1)]}"
+
+    sec_match = re.search(r"\b(?:section|sec)[\s_-]*([a-d])\b", q_low)
+    doc_kind = (
+        "syllabus"
+        if re.search(r"\bsyllabus\b", q_low)
+        else ("timetable" if TIMETABLE_QUERY.search(q_low) else None)
+    )
+    return {
+        "course": course,
+        "sem": sem,
+        "section": f"section_{sec_match.group(1)}" if sec_match else None,
+        "doc_kind": doc_kind,
+        "wants_pdf": bool(re.search(r"(?:\bpdf\b|\.pdf\b)", q_low)),
+        "modifiers": set(re.findall(r"[a-z]+", q_low))
+        & {"continuing", "student", "wednesday", "thursday"},
+    }
+
+
+def _find_exact_filename_match(question: str, store: VectorStore) -> str | None:
+    q_low = question.lower()
+    doc_names = sorted({_chunk_doc_name(chunk) for chunk in store.chunks if _chunk_doc_name(chunk)})
+    # Check longest filenames first to avoid partial substring collisions.
+    for doc_name in sorted(doc_names, key=len, reverse=True):
+        base = doc_name.rsplit("/", 1)[-1].lower()
+        if base in q_low or doc_name.lower() in q_low:
+            return doc_name
+        stem = base.rsplit(".", 1)[0]
+        if len(stem) >= 6 and re.search(rf"(?<![a-z0-9_]){re.escape(stem)}(?![a-z0-9_])", q_low):
+            return doc_name
+    return None
+
+
+def _expand_document_chunks(
+    store: VectorStore,
+    document_name: str,
+    dense_scores: np.ndarray,
+    fusion_scores: np.ndarray,
+    max_fusion_score: float,
+    *,
+    min_score_floor: float | None = None,
+) -> list[dict]:
+    matching_chunks: list[tuple[int, dict]] = []
+    for index, chunk in enumerate(store.chunks):
+        if _chunk_doc_name(chunk) == document_name:
+            matched = dict(chunk)
+            matched["dense_score"] = float(dense_scores[index])
+            score = float(fusion_scores[index] / max_fusion_score)
+            if min_score_floor is not None:
+                score = max(score, min_score_floor)
+            matched["score"] = score
+            matching_chunks.append((index, matched))
+    matching_chunks.sort(
+        key=lambda item: (
+            item[1].get("page") is None,
+            item[1].get("page") or 0,
+            item[0],
+        )
+    )
+    return [chunk for _, chunk in matching_chunks]
 
 
 class RAGEngine:
@@ -306,7 +585,10 @@ class RAGEngine:
             _bm25_tokens(chunk.get("tokens") or tokenize_text(chunk["text"]))
             for chunk in store.chunks
         ]
-        query_tokens = _bm25_tokens(tokenize_text(question))
+        normalized_q = normalize_timetable_query(question)
+        query_tokens = _bm25_tokens(tokenize_text(normalized_q))
+        if not query_tokens:
+            query_tokens = _bm25_tokens(tokenize_text(question))
         if any(corpus_tokens) and query_tokens:
             bm25_scores = BM25Okapi(corpus_tokens).get_scores(query_tokens)
         else:
@@ -323,6 +605,84 @@ class RAGEngine:
 
         max_fusion_score = 2 / (reciprocal_rank_constant + 1)
         order = np.argsort(-fusion_scores)
+
+        exact_doc = _find_exact_filename_match(question, store)
+        if exact_doc is not None:
+            return _expand_document_chunks(
+                store,
+                exact_doc,
+                dense_scores,
+                fusion_scores,
+                max_fusion_score,
+                min_score_floor=1.0,
+            )
+
+        q_meta = _parse_query_doc_metadata(question)
+        wants_doc_routing = is_timetable_or_pdf_query(question) or (
+            q_meta["course"] is not None
+            and q_meta["section"] is not None
+            and not re.search(
+                r"\b(?:fee|fees|admission|eligibility|cut[\s-]*off|scholarship)\b",
+                question,
+                re.I,
+            )
+        )
+        if wants_doc_routing and q_meta["course"] is not None:
+            doc_scores: dict[str, float] = {}
+            for idx, chunk in enumerate(store.chunks):
+                doc_name = _chunk_doc_name(chunk)
+                if doc_name:
+                    score_val = float(fusion_scores[idx] / max_fusion_score)
+                    if doc_name not in doc_scores or score_val > doc_scores[doc_name]:
+                        doc_scores[doc_name] = score_val
+
+            matched_docs: list[tuple[tuple, str]] = []
+            for doc_name, best_fusion in doc_scores.items():
+                d_meta = _parse_doc_metadata(doc_name)
+                if d_meta["course"] != q_meta["course"]:
+                    continue
+                if q_meta["sem"] is not None and d_meta["sem"] != q_meta["sem"]:
+                    continue
+                if q_meta["section"] is not None and d_meta["section"] != q_meta["section"]:
+                    continue
+                if q_meta["doc_kind"] == "syllabus" and d_meta["doc_kind"] != "syllabus":
+                    continue
+
+                if q_meta["doc_kind"] == "timetable":
+                    kind_rank = 1 if d_meta["doc_kind"] == "timetable" else 0
+                elif q_meta["doc_kind"] == "syllabus":
+                    kind_rank = 1 if d_meta["doc_kind"] == "syllabus" else 0
+                else:
+                    kind_rank = 1 if (q_meta["wants_pdf"] and d_meta["is_pdf"]) else 0
+
+                if q_meta["modifiers"]:
+                    mod_rank = len(q_meta["modifiers"] & d_meta["modifiers"])
+                else:
+                    mod_rank = 1 if not d_meta["modifiers"] else 0
+
+                pdf_rank = 1 if d_meta["is_pdf"] else 0
+                rank_key = (kind_rank, mod_rank, pdf_rank, best_fusion)
+                matched_docs.append((rank_key, doc_name))
+
+            if matched_docs:
+                matched_docs.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                # Prefer lexicographically earliest section (e.g., section_a) only on exact tie
+                best_key = matched_docs[0][0]
+                tied = sorted(name for key, name in matched_docs if key == best_key)
+                matched_doc = tied[0]
+                return _expand_document_chunks(
+                    store,
+                    matched_doc,
+                    dense_scores,
+                    fusion_scores,
+                    max_fusion_score,
+                    min_score_floor=0.95,
+                )
+
+            # A specific course+sem(+section) timetable/PDF was requested that does not exist.
+            if q_meta["sem"] is not None or q_meta["section"] is not None:
+                return []
+
         has_bm25_hits = bool(bm25_scores.size and bm25_scores.max() > 0)
         large_corpus = len(store.chunks) > 20
         is_timetable_query = bool(TIMETABLE_QUERY.search(question))
@@ -333,12 +693,7 @@ class RAGEngine:
             if dense_score < config.MIN_SCORE:
                 continue
             chunk_obj = store.chunks[int(index)]
-            doc_name = (
-                chunk_obj.get("source_file")
-                or chunk_obj.get("filename")
-                or chunk_obj.get("source")
-                or ""
-            )
+            doc_name = _chunk_doc_name(chunk_obj)
             if not is_timetable_query and TIMETABLE_DOCUMENT.search(doc_name):
                 has_specific_overlap = bool(
                     specific_query_tokens & set(corpus_tokens[int(index)])
@@ -362,14 +717,7 @@ class RAGEngine:
             q_tokens = _query_match_tokens(question)
             timetable_candidates = [
                 (
-                    len(
-                        q_tokens
-                        & _filename_match_tokens(
-                            store.chunks[int(index)].get("source_file")
-                            or store.chunks[int(index)].get("filename")
-                            or store.chunks[int(index)].get("source", "")
-                        )
-                    ),
+                    len(q_tokens & _filename_match_tokens(_chunk_doc_name(store.chunks[int(index)]))),
                     -rank_pos,
                     int(index),
                 )
@@ -377,52 +725,22 @@ class RAGEngine:
                 if dense_scores[index] >= config.MIN_SCORE
                 and (not large_corpus or len(set(tokenize_text(store.chunks[int(index)]["text"]))) >= 8)
                 and (not large_corpus or not has_bm25_hits or dense_scores[index] >= 0.75 or bm25_scores[index] > 0)
-                and TIMETABLE_DOCUMENT.search(
-                    store.chunks[int(index)].get("source_file")
-                    or store.chunks[int(index)].get("filename")
-                    or store.chunks[int(index)].get("source", "")
-                )
+                and TIMETABLE_DOCUMENT.search(_chunk_doc_name(store.chunks[int(index)]))
             ]
             timetable_index = max(timetable_candidates)[2] if timetable_candidates else None
             if timetable_index is not None:
-                timetable_match = store.chunks[timetable_index]
-                document_name = (
-                    timetable_match.get("source_file")
-                    or timetable_match.get("filename")
-                    or timetable_match.get("source")
+                document_name = _chunk_doc_name(store.chunks[timetable_index])
+                full_document = _expand_document_chunks(
+                    store,
+                    document_name,
+                    dense_scores,
+                    fusion_scores,
+                    max_fusion_score,
                 )
-                matching_chunks = []
-                for index, chunk in enumerate(store.chunks):
-                    if (
-                        chunk.get("source_file")
-                        or chunk.get("filename")
-                        or chunk.get("source")
-                    ) == document_name:
-                        matched = dict(chunk)
-                        matched["dense_score"] = float(dense_scores[index])
-                        matched["score"] = float(fusion_scores[index] / max_fusion_score)
-                        matching_chunks.append((index, matched))
-                matching_chunks.sort(
-                    key=lambda item: (
-                        item[1].get("page") is not None,
-                        item[1].get("page") or 0,
-                        item[0],
-                    )
-                )
-                full_document = [chunk for _, chunk in matching_chunks]
                 results = full_document + [
                     result for result in results
-                    if (
-                        (
-                            doc := (
-                                result.get("source_file")
-                                or result.get("filename")
-                                or result.get("source")
-                                or ""
-                            )
-                        ) != document_name
-                        and not TIMETABLE_DOCUMENT.search(doc)
-                    )
+                    if (doc := _chunk_doc_name(result)) != document_name
+                    and not TIMETABLE_DOCUMENT.search(doc)
                 ]
         return results
 
@@ -460,7 +778,10 @@ class RAGEngine:
                 f"question, you MUST start your response with the exact prefix {REFUSAL_MARKER} "
                 "followed by a brief polite refusal."
             )
-        if use_rag and TIMETABLE_QUERY.search(question):
+        has_timetable_context = any(
+            TIMETABLE_DOCUMENT.search(_chunk_doc_name(chunk)) for chunk in contexts
+        )
+        if use_rag and (TIMETABLE_QUERY.search(question) or has_timetable_context):
             system_prompt += (
                 "\n\nFor timetable or schedule questions, use all relevant timetable pages in "
                 "the context and return a complete, readable Markdown table organized by day "

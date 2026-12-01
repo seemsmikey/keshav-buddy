@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from urllib.parse import quote
 
@@ -15,6 +16,7 @@ from rag import (
     TIMETABLE_DOCUMENT,
     TIMETABLE_QUERY,
     is_refusal,
+    is_timetable_or_pdf_query,
     strip_refusal_prefix,
 )
 
@@ -48,7 +50,7 @@ def _preview_files(
     if not use_rag or not sources or (answer and is_refusal(answer)):
         return []
 
-    is_timetable_question = bool(TIMETABLE_QUERY.search(question)) if question else True
+    is_timetable_question = is_timetable_or_pdf_query(question) if question else True
     preview_files = []
     seen = set()
     for source in sources:
@@ -71,6 +73,10 @@ def _preview_files(
             continue
         seen.add(candidate)
         preview_files.append(candidate)
+        if question and is_timetable_question and (
+            candidate.lower().endswith(".pdf") or TIMETABLE_DOCUMENT.search(candidate)
+        ):
+            break
     return preview_files
 
 
@@ -255,18 +261,30 @@ def chat_stream():
 
 
 if __name__ == "__main__":
-    print(f"Starting {config.COLLEGE_NAME} helpdesk chatbot ...")
-    print("Warming up the vector index ...")
-    engine._store_or_build()
+    extra_files = [
+        str(config.STATIC_DIR / filename)
+        for filename in ("index.html", "style.css", "app.js")
+    ]
+    if os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        print(f"Starting {config.COLLEGE_NAME} helpdesk chatbot ...")
+        print("Warming up the vector index ...")
+        engine._store_or_build()
 
-    print("\nIndex ready. Open the app on any device using one of these URLs:\n")
-    print(f"  This PC      : http://localhost:{config.PORT}")
-    lan_ips = config.local_ipv4_addresses()
-    for ip in lan_ips:
-        print(f"  Other devices: http://{ip}:{config.PORT}")
-    if not lan_ips:
-        print("  (No LAN address detected - check your network connection.)")
-    print("\nPhones/tablets must be on the same Wi-Fi/network as this PC.")
-    print("If other devices cannot connect, allow the port through Windows Firewall.\n")
+        print("\nIndex ready. Open the app on any device using one of these URLs:\n")
+        print(f"  This PC      : http://localhost:{config.PORT}")
+        lan_ips = config.local_ipv4_addresses()
+        for ip in lan_ips:
+            print(f"  Other devices: http://{ip}:{config.PORT}")
+        if not lan_ips:
+            print("  (No LAN address detected - check your network connection.)")
+        print("\nPhones/tablets must be on the same Wi-Fi/network as this PC.")
+        print("If other devices cannot connect, allow the port through Windows Firewall.\n")
 
-    app.run(host=config.HOST, port=config.PORT, debug=False, threaded=True)
+    app.run(
+        host=config.HOST,
+        port=config.PORT,
+        debug=True,
+        use_reloader=True,
+        extra_files=extra_files,
+        threaded=True,
+    )

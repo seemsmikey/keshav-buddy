@@ -15,62 +15,122 @@ from embeddings import VectorStore, embed_texts, tokenize_text
 SUPPORTED_SUFFIXES = {".md", ".markdown", ".txt", ".pdf", ".docx"}
 
 
+def _table_to_markdown(rows: list[list[str | None]]) -> str:
+    """Normalize extracted table rows into a compact Markdown table."""
+    if not rows:
+        return ""
+    cleaned_rows: list[list[str]] = []
+    for row in rows:
+        cleaned = [
+            "<br>".join(part.strip() for part in str(cell or "").splitlines()).strip()
+            for cell in row
+        ]
+        if any(cleaned):
+            cleaned_rows.append(cleaned)
+    if len(cleaned_rows) < 2:
+        return ""
+
+    width = max(len(row) for row in cleaned_rows)
+    padded = [row + [""] * (width - len(row)) for row in cleaned_rows]
+    keep_cols = [
+        col for col in range(width) if any(row[col] for row in padded)
+    ]
+    if len(keep_cols) < 2:
+        return ""
+
+    compact = [[row[col] for col in keep_cols] for row in padded]
+    col_count = len(keep_cols)
+    lines = [
+        "| " + " | ".join(compact[0]) + " |",
+        "| " + " | ".join(["---"] * col_count) + " |",
+    ]
+    lines.extend("| " + " | ".join(row) + " |" for row in compact[1:])
+    return "\n".join(lines)
+
+
+def _overlap_ratio(rect: pymupdf.Rect, table_rects: list[pymupdf.Rect]) -> float:
+    """Return the fraction of rect's area overlapped by any table bounding box."""
+    area = rect.get_area()
+    if area <= 0 or not table_rects:
+        return 0.0
+    max_overlap = 0.0
+    for table_rect in table_rects:
+        inter = rect & table_rect
+        if not inter.is_empty:
+            ratio = inter.get_area() / area
+            if ratio > max_overlap:
+                max_overlap = ratio
+    return max_overlap
+
+
+def _read_ocr_sidecar(path: Path, page_number: int) -> str:
+    """Load a cached OCR sidecar file if present for image-only PDF pages."""
+    candidates = (
+        config.DATA_DIR / "ocr_cache" / f"{path.stem}_p{page_number}.txt",
+        config.DATA_DIR / "ocr_cache" / f"{path.stem}.txt",
+        path.with_name(f"{path.stem}_p{page_number}.ocr.txt"),
+        path.with_suffix(".ocr.txt"),
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            text = candidate.read_text(encoding="utf-8-sig", errors="replace").strip()
+            if text:
+                return text
+    return ""
+
+
 def _read_pdf(path: Path) -> list[dict]:
     pages = []
     with pdfplumber.open(path) as plumber_pdf, pymupdf.open(path) as pdf:
         for page_number, (plumber_page, page) in enumerate(
             zip(plumber_pdf.pages, pdf), start=1
         ):
-            tables = []
-            table_rects = []
-            for table in plumber_page.find_tables():
-                rows = table.extract()
-                if rows:
-                    tables.append(rows)
-                    table_rects.append(pymupdf.Rect(*table.bbox))
+            positioned_items: list[tuple[float, float, str]] = []
+            table_rects: list[pymupdf.Rect] = []
 
-            if not tables:
+            for table in plumber_page.find_tables():
+                rows = table.extract(x_tolerance=1.5, y_tolerance=3)
+                markdown = _table_to_markdown(rows)
+                if markdown:
+                    rect = pymupdf.Rect(*table.bbox)
+                    table_rects.append(rect)
+                    positioned_items.append((rect.y0, rect.x0, markdown))
+
+            if not table_rects:
                 for table in page.find_tables().tables:
                     rows = table.extract()
-                    if rows:
-                        tables.append(rows)
-                        table_rects.append(pymupdf.Rect(table.bbox))
+                    markdown = _table_to_markdown(rows)
+                    if markdown:
+                        rect = pymupdf.Rect(table.bbox)
+                        table_rects.append(rect)
+                        positioned_items.append((rect.y0, rect.x0, markdown))
 
-            blocks = []
-            for block in page.get_text("blocks", sort=True):
-                rect = pymupdf.Rect(block[:4])
-                if any(rect.intersects(pymupdf.Rect(table_rect)) for table_rect in table_rects):
+            text_dict = page.get_text("dict", sort=True)
+            for block in text_dict.get("blocks", []):
+                if block.get("type") != 0:
                     continue
-                text = block[4].strip()
-                if text:
-                    blocks.append(text)
+                kept_lines: list[tuple[float, float, str]] = []
+                for line in block.get("lines", []):
+                    line_rect = pymupdf.Rect(line["bbox"])
+                    if _overlap_ratio(line_rect, table_rects) > 0.5:
+                        continue
+                    line_text = "".join(
+                        span.get("text", "") for span in line.get("spans", [])
+                    ).strip()
+                    if line_text:
+                        kept_lines.append((line_rect.y0, line_rect.x0, line_text))
+                if kept_lines:
+                    first_y, first_x, _ = kept_lines[0]
+                    block_text = "\n".join(item[2] for item in kept_lines).strip()
+                    if block_text:
+                        positioned_items.append((first_y, first_x, block_text))
 
-            for rows in tables:
-                if not rows:
-                    continue
-                normalized = [
-                    [
-                        "<br>".join(
-                            part.strip() for part in str(cell or "").splitlines()
-                        ).strip()
-                        for cell in row
-                    ]
-                    for row in rows
-                ]
-                width = max((len(row) for row in normalized), default=0)
-                if not width:
-                    continue
-                blocks.extend([
-                    "| " + " | ".join(row + [""] * (width - len(row))) + " |"
-                    for row in normalized[:1]
-                ])
-                blocks.append("| " + " | ".join(["---"] * width) + " |")
-                blocks.extend(
-                    "| " + " | ".join(row + [""] * (width - len(row))) + " |"
-                    for row in normalized[1:]
-                )
+            positioned_items.sort(key=lambda item: (round(item[0], 1), round(item[1], 1)))
+            text = "\n\n".join(item[2] for item in positioned_items).strip()
 
-            text = "\n\n".join(blocks).strip()
+            if not text and page.get_images():
+                text = _read_ocr_sidecar(path, page_number)
+
             if text:
                 pages.append({"page": page_number, "section": f"Page {page_number}", "text": text})
     return pages
@@ -157,9 +217,46 @@ def load_documents(
     return documents
 
 
-def _split_paragraphs(text: str) -> list[str]:
-    parts = re.split(r"\n\s*\n", text)
-    return [part.strip() for part in parts if part.strip()]
+def _split_large_table(table_block: str, max_chars: int) -> list[str]:
+    """Split an oversized Markdown table at row boundaries while repeating its header."""
+    lines = table_block.splitlines()
+    if len(lines) <= 3 or len(table_block) <= max_chars:
+        return [table_block]
+    if not (lines[0].startswith("|") and lines[1].startswith("| ---")):
+        return [table_block]
+
+    header = f"{lines[0]}\n{lines[1]}"
+    parts: list[str] = []
+    current_rows: list[str] = []
+    current_len = len(header)
+
+    for row in lines[2:]:
+        added = len(row) + 1
+        if current_rows and current_len + added > max_chars:
+            parts.append(header + "\n" + "\n".join(current_rows))
+            current_rows = [row]
+            current_len = len(header) + added
+        else:
+            current_rows.append(row)
+            current_len += added
+
+    if current_rows:
+        parts.append(header + "\n" + "\n".join(current_rows))
+    return parts
+
+
+def _split_paragraphs(text: str, max_table_chars: int = 900) -> list[str]:
+    raw_parts = re.split(r"\n\s*\n", text)
+    parts: list[str] = []
+    for raw in raw_parts:
+        part = raw.strip()
+        if not part:
+            continue
+        if part.startswith("|") and "\n| ---" in part and len(part) > max_table_chars:
+            parts.extend(_split_large_table(part, max_table_chars))
+        else:
+            parts.append(part)
+    return parts
 
 
 def chunk_document(
@@ -168,8 +265,7 @@ def chunk_document(
     overlap: int = config.CHUNK_OVERLAP,
 ) -> list[dict]:
     """Split a document into overlapping chunks with filename and page/section metadata."""
-    source = document["source"]
-    paragraphs = _split_paragraphs(document["text"])
+    paragraphs = _split_paragraphs(document["text"], max_table_chars=max(chunk_size, 900))
     chunks: list[dict] = []
     buffer = ""
     heading = document.get("section", "")
@@ -187,8 +283,8 @@ def chunk_document(
         candidate = f"{buffer}\n\n{paragraph}".strip() if buffer else paragraph
         if len(candidate) > chunk_size and buffer:
             chunks.append(_make_chunk(document, buffer_heading, buffer))
-            tail = buffer[-overlap:] if overlap else ""
-            buffer = f"{tail}\n\n{paragraph}".strip()
+            tail = "" if buffer.lstrip().startswith("|") else (buffer[-overlap:] if overlap else "")
+            buffer = f"{tail}\n\n{paragraph}".strip() if tail else paragraph
             buffer_heading = heading
         else:
             buffer = candidate
@@ -199,9 +295,14 @@ def chunk_document(
 
 
 def _filename_tokens(filename: str) -> list[str]:
-    stem = Path(filename).stem
+    stem = Path(filename).stem.lower()
     spaced = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", stem)
-    return tokenize_text(spaced.replace("_", " ").replace("-", " "))
+    tokens = tokenize_text(spaced.replace("_", " ").replace("-", " "))
+    for match in re.finditer(r"(?:^|[_-])sem(?:ester)?[_-]?(\d+)(?:$|[_-])", stem):
+        tokens.append(f"sem{match.group(1)}")
+    for match in re.finditer(r"(?:^|[_-])sec(?:tion)?[_-]?([a-d])(?:$|[_-])", stem):
+        tokens.append(f"section_{match.group(1)}")
+    return tokens
 
 
 def _make_chunk(document: dict, heading: str, body: str) -> dict:

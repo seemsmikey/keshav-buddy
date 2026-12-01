@@ -417,6 +417,148 @@ class RAGEngineTests(unittest.TestCase):
 
                 self.assertEqual(ok_data["preview_files"], ["bcom_sem1_sec_b_timetable.pdf"])
 
+    def test_bcom_hons_sem1_section_a_natural_query_and_exact_filename_routing(self):
+        norm_tokens = rag._bm25_tokens(
+            rag.tokenize_text(
+                rag.normalize_timetable_query("B.Com Honours section A first year first sem PDF")
+            )
+        )
+        self.assertIn("bcom", norm_tokens)
+        self.assertIn("hons", norm_tokens)
+        self.assertIn("sem1", norm_tokens)
+        self.assertIn("section_a", norm_tokens)
+
+        chunks = [
+            {
+                "source": "bcom_hons_sem1_section_a_timetable.pdf",
+                "filename": "bcom_hons_sem1_section_a_timetable.pdf",
+                "source_file": "bcom_hons_sem1_section_a_timetable.pdf",
+                "page": 2,
+                "text": "Page 2 Faculty Workload Dr. Shalini Kumar Business Laws",
+                "tokens": ["bcom", "hons", "sem1", "section_a", "faculty", "shalini", "kumar"],
+            },
+            {
+                "source": "bcom_hons_sem1_section_a_timetable.pdf",
+                "filename": "bcom_hons_sem1_section_a_timetable.pdf",
+                "source_file": "bcom_hons_sem1_section_a_timetable.pdf",
+                "page": 1,
+                "text": "Page 1 Monday Financial Accounting Room 314 Tuesday MPA",
+                "tokens": ["bcom", "hons", "sem1", "section_a", "monday", "financial", "accounting"],
+            },
+            {
+                "source": "bcom_hons_sem1_section_c_timetable.pdf",
+                "filename": "bcom_hons_sem1_section_c_timetable.pdf",
+                "source_file": "bcom_hons_sem1_section_c_timetable.pdf",
+                "page": 1,
+                "text": "B.Com Hons Sem 1 Section C Timetable Room 311",
+                "tokens": ["bcom", "hons", "sem1", "section_c", "timetable", "room", "311"],
+            },
+            {
+                "source": "bcom_hons_sem3_section_a_timetable.pdf",
+                "filename": "bcom_hons_sem3_section_a_timetable.pdf",
+                "source_file": "bcom_hons_sem3_section_a_timetable.pdf",
+                "page": 1,
+                "text": "B.Com Hons Sem 3 Section A Timetable Room 302",
+                "tokens": ["bcom", "hons", "sem3", "section_a", "timetable", "room", "302"],
+            },
+            {
+                "source": "bsc_hons_cs_sem1_syllabus.pdf",
+                "filename": "bsc_hons_cs_sem1_syllabus.pdf",
+                "source_file": "bsc_hons_cs_sem1_syllabus.pdf",
+                "page": 1,
+                "text": "Bachelor in Computer Science Semester 1 Syllabus",
+                "tokens": ["bsc", "hons", "cs", "sem1", "syllabus"],
+            },
+        ]
+        # Give section_c and sem3_section_a higher dense scores and sem1_section_a below MIN_SCORE.
+        vectors = np.array([
+            [0.4, 0.9165151],
+            [0.4, 0.9165151],
+            [0.95, 0.3122499],
+            [0.92, 0.3919184],
+            [0.90, 0.4358899],
+        ], dtype=np.float32)
+        store = VectorStore()
+        store.build(chunks, vectors, config.EMBED_MODEL)
+        self.engine._store = store
+
+        for query in (
+            "B.Com Honours section A first year first sem PDF",
+            "bcom hons sem 1 section a timetable",
+            "bcom_hons_sem1_section_a_timetable.pdf",
+        ):
+            with (
+                patch.object(rag, "embed_query", return_value=np.array([1.0, 0.0], dtype=np.float32)),
+                patch.object(config, "MIN_SCORE", 0.65),
+            ):
+                results = self.engine.retrieve(query, top_k=4)
+
+            self.assertEqual(
+                [c["source_file"] for c in results],
+                ["bcom_hons_sem1_section_a_timetable.pdf", "bcom_hons_sem1_section_a_timetable.pdf"],
+                f"Failed exact PDF match for query: {query}",
+            )
+            self.assertEqual([c["page"] for c in results], [1, 2])
+
+        # Non-existent semester for an existing course must abstain rather than returning wrong sem.
+        with (
+            patch.object(rag, "embed_query", return_value=np.array([1.0, 0.0], dtype=np.float32)),
+            patch.object(config, "MIN_SCORE", 0.65),
+        ):
+            missing_sem = self.engine.retrieve("bcom hons sem 2 section a timetable", top_k=4)
+        self.assertEqual(missing_sem, [])
+
+    def test_single_pdf_preview_filtering_on_timetable_and_refusal(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "college_docs"
+            root.mkdir()
+            for name in (
+                "bcom_hons_sem1_section_a_timetable.pdf",
+                "bcom_hons_sem1_section_c_timetable.pdf",
+                "bcom_hons_sem3_section_a_timetable.pdf",
+            ):
+                (root / name).write_bytes(b"%PDF-1.4\n")
+
+            with patch.object(config, "COLLEGE_DOCS_DIR", root):
+                preview = app._preview_files(
+                    [
+                        {
+                            "source": "bcom_hons_sem1_section_a_timetable.pdf",
+                            "filename": "bcom_hons_sem1_section_a_timetable.pdf",
+                            "source_file": "bcom_hons_sem1_section_a_timetable.pdf",
+                            "page": 1,
+                            "score": 0.95,
+                        },
+                        {
+                            "source": "bcom_hons_sem1_section_c_timetable.pdf",
+                            "filename": "bcom_hons_sem1_section_c_timetable.pdf",
+                            "source_file": "bcom_hons_sem1_section_c_timetable.pdf",
+                            "page": 1,
+                            "score": 0.6,
+                        },
+                    ],
+                    answer="| Day | Period |\n| --- | --- |\n| Monday | FA |",
+                    question="B.Com Honours section A first year first sem PDF",
+                    use_rag=True,
+                )
+                self.assertEqual(preview, ["bcom_hons_sem1_section_a_timetable.pdf"])
+
+                refusal_preview = app._preview_files(
+                    [
+                        {
+                            "source": "bcom_hons_sem1_section_a_timetable.pdf",
+                            "filename": "bcom_hons_sem1_section_a_timetable.pdf",
+                            "source_file": "bcom_hons_sem1_section_a_timetable.pdf",
+                            "page": 1,
+                            "score": 0.95,
+                        },
+                    ],
+                    answer=config.REFUSAL_MESSAGE,
+                    question="clg me samoshe ki price kya hai",
+                    use_rag=True,
+                )
+                self.assertEqual(refusal_preview, [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
