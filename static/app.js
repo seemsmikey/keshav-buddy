@@ -1,28 +1,101 @@
+const appShellEl = document.getElementById("appShell");
+const sidebarBackdropEl = document.getElementById("sidebarBackdrop");
+const sidebarToggleBtnEl = document.getElementById("sidebarToggleBtn");
+const sidebarCloseBtnEl = document.getElementById("sidebarCloseBtn");
+const newChatBtnEl = document.getElementById("newChatBtn");
+const quickPromptsEl = document.getElementById("quickPrompts");
+const sidebarFaqsEl = document.getElementById("sidebarFaqs");
+const statusCardEl = document.getElementById("statusCard");
+const backendNameEl = document.getElementById("backendName");
+const embedTagEl = document.getElementById("embedTag");
+const chatModelNameEl = document.getElementById("chatModelName");
+const embedModelNameEl = document.getElementById("embedModelName");
+const indexCountEl = document.getElementById("indexCount");
+
+const themeToggleEl = document.getElementById("themeToggle");
+const themeLabelEl = document.getElementById("themeLabel");
+const ragToggleEl = document.getElementById("ragToggle");
+const modeTitleEl = document.getElementById("modeTitle");
+const modeBadgeEl = document.getElementById("modeBadge");
+const modeNameEl = document.getElementById("modeName");
+const modeHintEl = document.getElementById("modeHint");
+
+const workspaceEl = document.getElementById("workspace");
+const welcomeStateEl = document.getElementById("welcomeState");
+const welcomeCardsEl = document.getElementById("welcomeCards");
 const chatEl = document.getElementById("chat");
 const chipsEl = document.getElementById("chips");
 const formEl = document.getElementById("composer");
 const inputEl = document.getElementById("input");
 const sendEl = document.getElementById("send");
-const backendPillEl = document.getElementById("backendPill");
-const backendNameEl = document.getElementById("backendName");
-const indexCountEl = document.getElementById("indexCount");
-const ragToggleEl = document.getElementById("ragToggle");
-const modeTitleEl = document.getElementById("modeTitle");
-const modeNameEl = document.getElementById("modeName");
-const modeHintEl = document.getElementById("modeHint");
-const suggestionsEl = document.getElementById("suggestions");
-const toggleSuggestEl = document.getElementById("toggleSuggest");
-const clearBtnEl = document.getElementById("clearBtn");
 const scrollBtnEl = document.getElementById("scrollBtn");
 const msgTemplate = document.getElementById("msgTemplate");
 
+const THEME_STORAGE_KEY = "keshav_buddy_theme";
 let busy = false;
 let useRagMode = true;
 
 const SEND_ICON =
-  '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">' +
+  '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">' +
   '<path d="M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a1 1 0 0 0-1.39 1.1l1.3 6.05 10.03 1.25-10.03 1.25-1.3 6.05a1 1 0 0 0 1.39 1.1z" fill="currentColor"/></svg>';
 
+const SHIELD_ICON =
+  '<svg class="refusal-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">' +
+  '<path d="M12 2l7 3v6c0 5.25-3.4 9.74-7 11-3.6-1.26-7-5.75-7-11V5l7-3zm0 6v5m0 3.5h.01" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+/* Theme & Sidebar */
+function applyTheme(theme) {
+  const next = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = next;
+  if (themeLabelEl) themeLabelEl.textContent = next === "dark" ? "Dark" : "Light";
+  if (themeToggleEl) {
+    themeToggleEl.setAttribute(
+      "aria-label",
+      next === "dark" ? "Switch to light mode" : "Switch to dark mode",
+    );
+  }
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
+
+function initTheme() {
+  let saved = "light";
+  try {
+    saved = localStorage.getItem(THEME_STORAGE_KEY) || "light";
+  } catch {
+    saved = "light";
+  }
+  applyTheme(saved);
+}
+
+function isMobileViewport() {
+  return window.matchMedia("(max-width: 900px)").matches;
+}
+
+function closeMobileSidebar() {
+  appShellEl.classList.remove("sidebar-open");
+  if (sidebarBackdropEl) sidebarBackdropEl.hidden = true;
+  if (sidebarToggleBtnEl && isMobileViewport()) {
+    sidebarToggleBtnEl.setAttribute("aria-expanded", "false");
+  }
+}
+
+function toggleSidebar() {
+  if (isMobileViewport()) {
+    const opening = !appShellEl.classList.contains("sidebar-open");
+    appShellEl.classList.toggle("sidebar-open", opening);
+    if (sidebarBackdropEl) sidebarBackdropEl.hidden = !opening;
+    sidebarToggleBtnEl.setAttribute("aria-expanded", String(opening));
+  } else {
+    const collapsed = appShellEl.classList.toggle("sidebar-collapsed");
+    sidebarToggleBtnEl.setAttribute("aria-expanded", String(!collapsed));
+  }
+}
+
+/* Formatting & Markdown */
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, "&amp;")
@@ -147,15 +220,32 @@ function formatAnswer(text) {
   return output.join("") || "<p></p>";
 }
 
+/* Chat View Helpers */
 function atBottom() {
-  return chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 80;
+  return workspaceEl.scrollHeight - workspaceEl.scrollTop - workspaceEl.clientHeight < 90;
 }
 
 function scrollToBottom(force) {
-  if (force || atBottom()) chatEl.scrollTop = chatEl.scrollHeight;
+  if (force || atBottom()) workspaceEl.scrollTop = workspaceEl.scrollHeight;
+}
+
+function showChatView() {
+  if (welcomeStateEl) welcomeStateEl.hidden = true;
+  chatEl.hidden = false;
+}
+
+function resetToWelcome() {
+  if (busy) return;
+  chatEl.innerHTML = "";
+  chatEl.hidden = true;
+  if (welcomeStateEl) welcomeStateEl.hidden = false;
+  scrollBtnEl.hidden = true;
+  closeMobileSidebar();
+  inputEl.focus();
 }
 
 function addMessage(role, html) {
+  showChatView();
   const node = msgTemplate.content.firstElementChild.cloneNode(true);
   node.classList.add(role);
   const avatar = node.querySelector(".avatar");
@@ -187,46 +277,116 @@ function providerLabel(provider) {
 }
 
 function updateProvider(provider) {
-  backendNameEl.textContent = providerLabel(provider);
-}
-
-function updateIndexCount(chunks, documents) {
-  const chunkTotal = Number(chunks) || 0;
-  const documentTotal = Number(documents) || 0;
-  indexCountEl.textContent = `${chunkTotal.toLocaleString()} chunks · ${documentTotal.toLocaleString()} documents`;
+  if (backendNameEl) backendNameEl.textContent = providerLabel(provider);
 }
 
 function updateMode() {
-  const modeName = useRagMode ? "Keshav Buddy" : "Standalone LLM";
+  const modeName = useRagMode ? "Grounded · Official Records" : "Standalone LLM · Unverified";
   const state = useRagMode ? "ON" : "OFF";
   ragToggleEl.setAttribute("aria-checked", String(useRagMode));
   ragToggleEl.setAttribute("aria-label", `RAG Mode: ${state} (${modeName})`);
   modeTitleEl.textContent = `RAG Mode: ${state}`;
-  modeNameEl.textContent = `(${modeName})`;
-  modeHintEl.textContent = useRagMode
-    ? "Grounded answers use indexed college records and show their citations."
-    : "Standalone answers are not grounded in college records; verify college-specific claims.";
+  if (modeBadgeEl) modeBadgeEl.textContent = state;
+  modeNameEl.textContent = modeName;
+  if (modeHintEl) {
+    modeHintEl.textContent = useRagMode
+      ? "Grounded answers cite indexed college documents and attach verified page previews."
+      : "Standalone LLM answers are not grounded in college records; verify college-specific claims.";
+  }
 }
 
-function renderSources(bubble, sources, showRagSources) {
+/* Badges, Refusal Detection & Citations */
+function parseRefusalAnswer(rawText) {
+  const raw = String(rawText || "");
+  const markerRe = /^\s*\[NO_ANSWER\](?:\s*[:\-]\s*|\s*)/i;
+  const hadMarker = markerRe.test(raw) || /\[NO_ANSWER\]/i.test(raw);
+  const cleaned = raw.replace(/\[NO_ANSWER\](?:\s*[:\-]\s*|\s*)/gi, "").trimStart();
+
+  if (hadMarker) return { text: cleaned, isRefusal: true };
+
+  const normalized = cleaned.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!normalized || normalized.length > 500 || /\|\s*:?-{3,}/.test(cleaned)) {
+    return { text: cleaned, isRefusal: false };
+  }
+
+  const refusalPhrases = [
+    "no information",
+    "not mentioned in the provided",
+    "do not have information",
+    "don't have information",
+    "does not have information",
+    "official college records available to me do not cover",
+    "i could not find this in the official college records",
+    "not available in the official college records",
+    "not mentioned in the official college records",
+    "कोई जानकारी नहीं",
+    "उपलब्ध संदर्भ में",
+    "जानकारी उपलब्ध नहीं",
+    "उल्लेख नहीं है",
+    "jankari uplabdh nahi",
+    "jaankari uplabdh nahi",
+    "koi jankari nahi",
+    "koi jaankari nahi",
+  ];
+  const isRefusal = refusalPhrases.some((phrase) => normalized.includes(phrase));
+  return { text: cleaned, isRefusal };
+}
+
+function buildResponseBadge(showRagSources, isRefusal) {
+  const badge = document.createElement("div");
+  if (!showRagSources) {
+    badge.className = "response-badge badge-standalone";
+    badge.textContent = "Standalone LLM · Unverified";
+  } else if (isRefusal) {
+    badge.className = "response-badge badge-refusal";
+    badge.textContent = "Out of Scope · Official Records";
+  } else {
+    badge.className = "response-badge badge-rag";
+    badge.textContent = "RAG ON · Grounded in Official Records";
+  }
+  return badge;
+}
+
+function renderBotContent(bubble, text, showRagSources, isRefusal) {
+  bubble.classList.toggle("is-refusal", Boolean(showRagSources && isRefusal));
+  const badge = buildResponseBadge(showRagSources, isRefusal);
+  const formatted = formatAnswer(text || "(No answer was generated.)");
+  if (showRagSources && isRefusal) {
+    bubble.innerHTML = "";
+    bubble.appendChild(badge);
+    const card = document.createElement("div");
+    card.className = "refusal-card";
+    card.innerHTML = `${SHIELD_ICON}<div class="refusal-body">${formatted}</div>`;
+    bubble.appendChild(card);
+  } else {
+    bubble.innerHTML = "";
+    bubble.appendChild(badge);
+    const content = document.createElement("div");
+    content.className = "answer-body";
+    content.innerHTML = formatted;
+    bubble.appendChild(content);
+  }
+}
+
+function renderSources(bubble, sources, showRagSources, isRefusal = false) {
   const tools = document.createElement("div");
   tools.className = "msg-tools";
 
-  if (showRagSources) {
+  if (showRagSources && !isRefusal) {
     const box = document.createElement("div");
     box.className = "sources";
     const label = document.createElement("span");
     label.className = "sources-label";
-    label.textContent = sources.length ? "College record citations" : "No qualifying college source was retrieved";
+    label.textContent = sources.length
+      ? "College record citations"
+      : "No qualifying college source was retrieved";
     box.appendChild(label);
 
     for (const source of sources) {
       const filename = source.filename || source.source || "College record";
       const section = source.section || source.heading || "";
       const sectionIsPage = section.toLowerCase() === `page ${source.page}`.toLowerCase();
-      const pageLabel = source.page && !sectionIsPage
-        ? `page ${source.page}`
-        : "";
+      const pageLabel = source.page && !sectionIsPage ? `page ${source.page}` : "";
       const location = [section, pageLabel].filter(Boolean).join(" · ");
       const scoreValue = Number(source.score);
       const score = Number.isFinite(scoreValue) ? scoreValue.toFixed(2) : "—";
@@ -251,12 +411,12 @@ function renderSources(bubble, sources, showRagSources) {
 
       const scoreLabel = document.createElement("span");
       scoreLabel.className = "source-score";
-      scoreLabel.textContent = `Relevance ${score}`;
+      scoreLabel.textContent = `${score}`;
       summary.appendChild(scoreLabel);
 
       const detail = document.createElement("div");
       detail.className = "source-detail";
-      detail.textContent = `File: ${filename}${location ? ` · Section/page: ${location}` : ""} · Relevance score: ${score}`;
+      detail.textContent = `File: ${filename}${location ? ` · Section: ${location}` : ""} · Relevance: ${score}`;
       details.append(summary, detail);
       box.appendChild(details);
     }
@@ -272,28 +432,117 @@ function renderSources(bubble, sources, showRagSources) {
   bubble.appendChild(tools);
 }
 
+/* Official Document Preview & Lightbox Modal */
 function sourceUrl(route, filename) {
   const encoded = String(filename).split("/").map(encodeURIComponent).join("/");
   return `/${route}/${encoded}`;
 }
 
-function openPreviewLightbox(image, label) {
+function openPreviewLightbox(pages, startIndex, docName) {
+  let currentIndex = startIndex;
+  let zoomPct = 100;
+
   const dialog = document.createElement("dialog");
   dialog.className = "preview-lightbox";
-  dialog.setAttribute("aria-label", label);
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "preview-lightbox-close";
-  close.textContent = "Close";
-  close.addEventListener("click", () => dialog.close());
+  dialog.setAttribute("aria-label", `${docName} preview`);
+
+  const bar = document.createElement("div");
+  bar.className = "lightbox-bar";
+  const title = document.createElement("span");
+  title.className = "lightbox-title";
+
+  const controls = document.createElement("div");
+  controls.className = "lightbox-controls";
+
+  const prevBtn = document.createElement("button");
+  prevBtn.type = "button";
+  prevBtn.className = "lightbox-btn";
+  prevBtn.textContent = "Prev";
+
+  const nextBtn = document.createElement("button");
+  nextBtn.type = "button";
+  nextBtn.className = "lightbox-btn";
+  nextBtn.textContent = "Next";
+
+  const zoomOutBtn = document.createElement("button");
+  zoomOutBtn.type = "button";
+  zoomOutBtn.className = "lightbox-btn";
+  zoomOutBtn.textContent = "Zoom -";
+
+  const zoomResetBtn = document.createElement("button");
+  zoomResetBtn.type = "button";
+  zoomResetBtn.className = "lightbox-btn";
+  zoomResetBtn.textContent = "100%";
+
+  const zoomInBtn = document.createElement("button");
+  zoomInBtn.type = "button";
+  zoomInBtn.className = "lightbox-btn";
+  zoomInBtn.textContent = "Zoom +";
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "lightbox-btn lightbox-close";
+  closeBtn.textContent = "Close (Esc)";
+
+  controls.append(prevBtn, nextBtn, zoomOutBtn, zoomResetBtn, zoomInBtn, closeBtn);
+  bar.append(title, controls);
+
+  const stage = document.createElement("div");
+  stage.className = "lightbox-stage";
   const enlarged = document.createElement("img");
-  enlarged.src = image.src;
-  enlarged.alt = label;
-  dialog.append(close, enlarged);
+  stage.appendChild(enlarged);
+  dialog.append(bar, stage);
+
+  const renderPage = () => {
+    title.textContent = `${docName} — Page ${currentIndex + 1} of ${pages.length}`;
+    enlarged.src = pages[currentIndex];
+    enlarged.alt = title.textContent;
+    prevBtn.disabled = currentIndex <= 0;
+    nextBtn.disabled = currentIndex >= pages.length - 1;
+  };
+
+  const applyZoom = (nextZoom) => {
+    zoomPct = Math.min(240, Math.max(60, nextZoom));
+    enlarged.style.width = `${zoomPct}%`;
+    enlarged.style.maxWidth = zoomPct > 100 ? "none" : "100%";
+    zoomResetBtn.textContent = `${zoomPct}%`;
+  };
+
+  prevBtn.addEventListener("click", () => {
+    if (currentIndex > 0) {
+      currentIndex -= 1;
+      renderPage();
+    }
+  });
+  nextBtn.addEventListener("click", () => {
+    if (currentIndex < pages.length - 1) {
+      currentIndex += 1;
+      renderPage();
+    }
+  });
+  zoomOutBtn.addEventListener("click", () => applyZoom(zoomPct - 25));
+  zoomInBtn.addEventListener("click", () => applyZoom(zoomPct + 25));
+  zoomResetBtn.addEventListener("click", () => applyZoom(100));
+  closeBtn.addEventListener("click", () => dialog.close());
+
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft" && currentIndex > 0) {
+      event.preventDefault();
+      currentIndex -= 1;
+      renderPage();
+    } else if (event.key === "ArrowRight" && currentIndex < pages.length - 1) {
+      event.preventDefault();
+      currentIndex += 1;
+      renderPage();
+    }
+  });
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) dialog.close();
   });
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
+
+  renderPage();
+  applyZoom(100);
   document.body.appendChild(dialog);
   dialog.showModal();
 }
@@ -325,40 +574,40 @@ function renderPreviews(bubble, files) {
       ? "Open Original Image"
       : "Open Original PDF";
     header.appendChild(original);
-    const pages = document.createElement("div");
-    pages.className = "preview-pages";
-    card.append(header, pages);
+    const pagesContainer = document.createElement("div");
+    pagesContainer.className = "preview-pages";
+    card.append(header, pagesContainer);
     previews.appendChild(card);
 
     try {
       const response = await fetch(sourceUrl("source-preview", filename));
       if (!response.ok) throw new Error(`Server returned ${response.status}`);
       const data = await response.json();
-      name.textContent = data.filename || filename;
-      (data.pages || []).forEach((pageUrl, index) => {
+      const docTitle = data.filename || filename;
+      name.textContent = docTitle;
+      const pageUrls = data.pages || [];
+      pageUrls.forEach((pageUrl, index) => {
         const page = document.createElement("button");
         page.type = "button";
         page.className = "preview-page-button";
-        page.setAttribute("aria-label", `Zoom page ${index + 1} of ${name.textContent}`);
+        page.setAttribute("aria-label", `Zoom page ${index + 1} of ${docTitle}`);
         const image = document.createElement("img");
         image.className = "preview-page";
         image.src = pageUrl;
-        image.alt = `${name.textContent} — Page ${index + 1}`;
+        image.alt = `${docTitle} — Page ${index + 1}`;
         image.loading = "lazy";
-        image.addEventListener("click", () => {
-          openPreviewLightbox(image, `${name.textContent} — Page ${index + 1}`);
-        });
+        page.addEventListener("click", () => openPreviewLightbox(pageUrls, index, docTitle));
         const caption = document.createElement("span");
         caption.className = "preview-page-caption";
-        caption.textContent = `Page ${index + 1} · Click to zoom`;
+        caption.textContent = `Page ${index + 1} · Zoom`;
         page.append(image, caption);
-        pages.appendChild(page);
+        pagesContainer.appendChild(page);
       });
     } catch (error) {
       const status = document.createElement("p");
       status.className = "preview-error";
       status.textContent = `Preview unavailable: ${error.message || error}`;
-      pages.appendChild(status);
+      pagesContainer.appendChild(status);
     }
   });
   bubble.appendChild(previews);
@@ -374,19 +623,33 @@ async function copyText(button, text) {
   setTimeout(() => { button.textContent = "Copy"; }, 1500);
 }
 
+/* API Data Loaders */
 async function loadFaqs() {
   try {
     const response = await fetch("/api/faqs");
     if (!response.ok) throw new Error(`Server returned ${response.status}`);
     const data = await response.json();
+    const questions = data.questions || [];
+
     chipsEl.replaceChildren();
-    (data.questions || []).forEach((question) => {
+    if (sidebarFaqsEl) sidebarFaqsEl.replaceChildren();
+
+    questions.forEach((question) => {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "chip";
       chip.textContent = question;
       chip.addEventListener("click", () => ask(question));
       chipsEl.appendChild(chip);
+
+      if (sidebarFaqsEl) {
+        const sideBtn = document.createElement("button");
+        sideBtn.type = "button";
+        sideBtn.className = "sidebar-prompt";
+        sideBtn.textContent = question;
+        sideBtn.addEventListener("click", () => ask(question));
+        sidebarFaqsEl.appendChild(sideBtn);
+      }
     });
   } catch (error) {
     console.error("Failed to load FAQs", error);
@@ -399,17 +662,27 @@ async function checkHealth() {
     if (!response.ok) throw new Error(`Server returned ${response.status}`);
     const data = await response.json();
     updateProvider(data.backend || data.provider);
-    updateIndexCount(data.chunk_count, data.document_count);
-    backendPillEl.classList.add("online");
-    backendPillEl.classList.remove("offline");
+    if (embedTagEl) {
+      embedTagEl.textContent = data.embed_provider === "local" ? "Local Embeddings" : "Cloud Embeddings";
+    }
+    if (chatModelNameEl) chatModelNameEl.textContent = data.chat_model || "—";
+    if (embedModelNameEl) embedModelNameEl.textContent = data.embed_model || "—";
+    const chunkTotal = Number(data.chunk_count) || 0;
+    const documentTotal = Number(data.document_count) || 0;
+    if (indexCountEl) {
+      indexCountEl.textContent = `${chunkTotal.toLocaleString()} chunks · ${documentTotal.toLocaleString()} docs`;
+    }
+    statusCardEl.classList.add("online");
+    statusCardEl.classList.remove("offline");
   } catch {
-    backendNameEl.textContent = "Backend unavailable";
-    indexCountEl.textContent = "Index status unknown";
-    backendPillEl.classList.add("offline");
-    backendPillEl.classList.remove("online");
+    if (backendNameEl) backendNameEl.textContent = "Offline";
+    if (indexCountEl) indexCountEl.textContent = "Unavailable";
+    statusCardEl.classList.add("offline");
+    statusCardEl.classList.remove("online");
   }
 }
 
+/* Streaming & Chat Submission */
 function setBusy(state) {
   busy = state;
   sendEl.disabled = state;
@@ -420,42 +693,7 @@ function setBusy(state) {
 
 function autoGrow() {
   inputEl.style.height = "auto";
-  inputEl.style.height = `${Math.min(inputEl.scrollHeight, 140)}px`;
-}
-
-function parseRefusalAnswer(rawText) {
-  const raw = String(rawText || "");
-  const markerRe = /^\s*\[NO_ANSWER\](?:\s*[:\-]\s*|\s*)/i;
-  const hadMarker = markerRe.test(raw) || /\[NO_ANSWER\]/i.test(raw);
-  const cleaned = raw.replace(/\[NO_ANSWER\](?:\s*[:\-]\s*|\s*)/gi, "").trimStart();
-
-  if (hadMarker) return { text: cleaned, isRefusal: true };
-
-  const normalized = cleaned.toLowerCase().replace(/\s+/g, " ").trim();
-  if (!normalized || normalized.length > 500 || /\|\s*:?-{3,}/.test(cleaned)) {
-    return { text: cleaned, isRefusal: false };
-  }
-
-  const refusalPhrases = [
-    "no information",
-    "not mentioned in the provided",
-    "do not have information",
-    "don't have information",
-    "does not have information",
-    "i could not find this in the official college records",
-    "not available in the official college records",
-    "not mentioned in the official college records",
-    "कोई जानकारी नहीं",
-    "उपलब्ध संदर्भ में",
-    "जानकारी उपलब्ध नहीं",
-    "उल्लेख नहीं है",
-    "jankari uplabdh nahi",
-    "jaankari uplabdh nahi",
-    "koi jankari nahi",
-    "koi jaankari nahi",
-  ];
-  const isRefusal = refusalPhrases.some((phrase) => normalized.includes(phrase));
-  return { text: cleaned, isRefusal };
+  inputEl.style.height = `${Math.min(inputEl.scrollHeight, 150)}px`;
 }
 
 function appendStreamEvent(event, state, bubble) {
@@ -484,6 +722,7 @@ async function ask(question) {
   question = (question || "").trim();
   if (busy || !question) return;
 
+  closeMobileSidebar();
   const requestedRagMode = useRagMode;
   setBusy(true);
   inputEl.value = "";
@@ -505,7 +744,7 @@ async function ask(question) {
         const errorData = await response.json();
         message = errorData.error || message;
       } catch {
-        // Keep the HTTP status message when the server does not return JSON.
+        // Keep HTTP status message.
       }
       throw new Error(message);
     }
@@ -515,14 +754,15 @@ async function ask(question) {
       const result = await response.json();
       const parsed = parseRefusalAnswer(result.answer || "");
       state.answer = parsed.text;
-      state.sources = parsed.isRefusal ? [] : (result.sources || []);
-      state.previewFiles = parsed.isRefusal ? [] : (result.preview_files || []);
       state.showRagSources = typeof result.use_rag === "boolean" ? result.use_rag : requestedRagMode;
+      const effectiveRefusal = state.showRagSources && parsed.isRefusal;
+      state.sources = effectiveRefusal ? [] : (result.sources || []);
+      state.previewFiles = effectiveRefusal ? [] : (result.preview_files || []);
       if (result.provider) updateProvider(result.provider);
       botBubble.dataset.plain = state.answer;
-      botBubble.innerHTML = formatAnswer(state.answer || "(No answer was generated.)");
-      renderPreviews(botBubble, state.previewFiles);
-      renderSources(botBubble, state.sources, state.showRagSources);
+      renderBotContent(botBubble, state.answer, state.showRagSources, effectiveRefusal);
+      if (!effectiveRefusal) renderPreviews(botBubble, state.previewFiles);
+      renderSources(botBubble, state.sources, state.showRagSources, effectiveRefusal);
       return;
     }
 
@@ -559,19 +799,20 @@ async function ask(question) {
 
     const parsed = parseRefusalAnswer(state.answer);
     state.answer = parsed.text;
-    if (parsed.isRefusal) {
+    const effectiveRefusal = state.showRagSources && parsed.isRefusal;
+    if (effectiveRefusal) {
       state.sources = [];
       state.previewFiles = [];
     }
     botBubble.dataset.plain = state.answer;
-    botBubble.innerHTML = formatAnswer(state.answer || "(No answer was generated.)");
-    renderPreviews(botBubble, state.previewFiles);
-    renderSources(botBubble, state.sources, state.showRagSources);
+    renderBotContent(botBubble, state.answer, state.showRagSources, effectiveRefusal);
+    if (!effectiveRefusal) renderPreviews(botBubble, state.previewFiles);
+    renderSources(botBubble, state.sources, state.showRagSources, effectiveRefusal);
   } catch (error) {
     const message = `Sorry, something went wrong: ${error.message || error}.`;
     botBubble.dataset.plain = message;
     botBubble.innerHTML = `<p class="error">${escapeHtml(message)}</p>`;
-    renderSources(botBubble, [], false);
+    renderSources(botBubble, [], false, false);
   } finally {
     setBusy(false);
     inputEl.focus();
@@ -579,6 +820,7 @@ async function ask(question) {
   }
 }
 
+/* Event Listeners */
 formEl.addEventListener("submit", (event) => {
   event.preventDefault();
   ask(inputEl.value);
@@ -598,23 +840,32 @@ ragToggleEl.addEventListener("click", () => {
   updateMode();
 });
 
-toggleSuggestEl.addEventListener("click", () => {
-  const collapsed = suggestionsEl.classList.toggle("collapsed");
-  toggleSuggestEl.textContent = collapsed ? "Show" : "Hide";
-  toggleSuggestEl.setAttribute("aria-expanded", String(!collapsed));
+if (themeToggleEl) {
+  themeToggleEl.addEventListener("click", () => {
+    const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    applyTheme(current === "dark" ? "light" : "dark");
+  });
+}
+
+if (sidebarToggleBtnEl) sidebarToggleBtnEl.addEventListener("click", toggleSidebar);
+if (sidebarCloseBtnEl) sidebarCloseBtnEl.addEventListener("click", closeMobileSidebar);
+if (sidebarBackdropEl) sidebarBackdropEl.addEventListener("click", closeMobileSidebar);
+if (newChatBtnEl) newChatBtnEl.addEventListener("click", resetToWelcome);
+
+[quickPromptsEl, welcomeCardsEl].forEach((container) => {
+  if (!container) return;
+  container.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-prompt]");
+    if (btn) ask(btn.dataset.prompt);
+  });
 });
 
-clearBtnEl.addEventListener("click", () => {
-  chatEl.innerHTML = "";
-  addMessage("bot", "<p>Chat cleared. How can I help with Keshav Mahavidyalaya?</p>");
+workspaceEl.addEventListener("scroll", () => {
+  scrollBtnEl.hidden = atBottom() || chatEl.hidden;
 });
-
-chatEl.addEventListener("scroll", () => {
-  scrollBtnEl.hidden = atBottom();
-});
-
 scrollBtnEl.addEventListener("click", () => scrollToBottom(true));
 
+initTheme();
 updateMode();
 loadFaqs();
 checkHealth();
